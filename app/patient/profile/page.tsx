@@ -21,11 +21,18 @@ type Device = {
   total_doses: number;
 };
 
+type Doctor = {
+  id: string;
+  full_name: string | null;
+};
+
 export default function PatientProfilePage() {
   const router = useRouter();
 
   const [profile, setProfile] = useState<Profile | null>(null);
   const [device, setDevice] = useState<Device | null>(null);
+  const [doctor, setDoctor] = useState<Doctor | null>(null);
+
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
 
@@ -70,9 +77,11 @@ export default function PatientProfilePage() {
 
       if (profileError || !profileData) {
         console.error("Profile error:", profileError);
+
         setErrorMessage(
           "Unable to load patient profile."
         );
+
         return;
       }
 
@@ -107,6 +116,55 @@ export default function PatientProfilePage() {
       }
 
       setDevice(deviceData || null);
+
+      // ==========================================
+      // GET DOCTOR ASSIGNMENT
+      // ==========================================
+      const {
+        data: assignmentData,
+        error: assignmentError,
+      } = await supabase
+        .from("doctor_patients")
+        .select("doctor_id")
+        .eq("patient_id", user.id)
+        .limit(1)
+        .maybeSingle();
+
+      if (assignmentError) {
+        console.error(
+          "Doctor assignment error:",
+          assignmentError
+        );
+
+        setDoctor(null);
+      } else if (!assignmentData) {
+        // Patient has not been assigned yet
+        setDoctor(null);
+      } else {
+        // ========================================
+        // GET DOCTOR PROFILE
+        // ========================================
+        const {
+          data: doctorData,
+          error: doctorError,
+        } = await supabase
+          .from("profiles")
+          .select("id, full_name")
+          .eq("id", assignmentData.doctor_id)
+          .eq("role", "doctor")
+          .maybeSingle();
+
+        if (doctorError) {
+          console.error(
+            "Doctor profile error:",
+            doctorError
+          );
+
+          setDoctor(null);
+        } else {
+          setDoctor(doctorData || null);
+        }
+      }
     } catch (error) {
       console.error("Profile page error:", error);
 
@@ -134,6 +192,7 @@ export default function PatientProfilePage() {
       setErrorMessage(
         "Please enter your full name."
       );
+
       return;
     }
 
@@ -151,9 +210,11 @@ export default function PatientProfilePage() {
 
       if (error) {
         console.error("Update error:", error);
+
         setErrorMessage(
           "Unable to update your profile."
         );
+
         return;
       }
 
@@ -192,9 +253,11 @@ export default function PatientProfilePage() {
 
     if (newPassword.length < 6) {
       setMessage("");
+
       setErrorMessage(
         "Password must contain at least 6 characters."
       );
+
       return;
     }
 
@@ -204,9 +267,11 @@ export default function PatientProfilePage() {
 
     if (newPassword !== confirmPassword) {
       setMessage("");
+
       setErrorMessage(
         "Passwords do not match."
       );
+
       return;
     }
 
@@ -267,10 +332,10 @@ export default function PatientProfilePage() {
 
   return (
     <main className="min-h-screen bg-slate-950 text-white">
-      {/* SAME NAVBAR */}
       <PatientNav />
 
       <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+
         {/* ======================================
             PAGE TITLE
         ====================================== */}
@@ -284,8 +349,9 @@ export default function PatientProfilePage() {
           </h1>
 
           <p className="mt-3 max-w-2xl text-slate-400">
-            Manage your SIMS-Cloud patient account and
-            view your connected smart inhaler.
+            Manage your SIMS-Cloud patient account,
+            healthcare provider and connected smart
+            inhaler.
           </p>
         </section>
 
@@ -308,6 +374,7 @@ export default function PatientProfilePage() {
             PROFILE SUMMARY
         ====================================== */}
         <section className="mt-8 grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
+
           <SummaryCard
             title="Patient Name"
             value={
@@ -321,11 +388,9 @@ export default function PatientProfilePage() {
           />
 
           <SummaryCard
-            title="Patient ID"
+            title="Assigned Doctor"
             value={
-              profile?.id
-                ? `${profile.id.substring(0, 8)}...`
-                : "-"
+              doctor?.full_name || "Not Assigned"
             }
           />
 
@@ -337,14 +402,94 @@ export default function PatientProfilePage() {
                 : "-"
             }
           />
+
+        </section>
+
+        {/* ======================================
+            ASSIGNED DOCTOR
+        ====================================== */}
+        <section className="mt-8 rounded-2xl border border-cyan-500/20 bg-slate-900 p-6">
+
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+
+            <div>
+              <p className="text-sm text-slate-500">
+                Healthcare Provider
+              </p>
+
+              <h2 className="mt-1 text-xl font-semibold">
+                Assigned Doctor
+              </h2>
+            </div>
+
+            <span
+              className={`w-fit rounded-full px-3 py-1.5 text-xs font-semibold ${
+                doctor
+                  ? "bg-emerald-500/10 text-emerald-400"
+                  : "bg-amber-500/10 text-amber-400"
+              }`}
+            >
+              {doctor
+                ? "Assigned"
+                : "Waiting Assignment"}
+            </span>
+
+          </div>
+
+          {doctor ? (
+            <div className="mt-6 rounded-2xl border border-cyan-500/20 bg-cyan-500/5 p-5">
+
+              <div className="flex items-center gap-4">
+
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-cyan-500/10 text-lg font-bold text-cyan-400">
+                  {getInitials(
+                    doctor.full_name || "Doctor"
+                  )}
+                </div>
+
+                <div>
+                  <p className="text-lg font-semibold text-white">
+                    {doctor.full_name || "Doctor"}
+                  </p>
+
+                  <p className="mt-1 text-sm text-slate-400">
+                    Healthcare Provider
+                  </p>
+
+                  <p className="mt-2 text-xs text-emerald-400">
+                    Assigned to your SIMS-Cloud account
+                  </p>
+                </div>
+
+              </div>
+
+            </div>
+          ) : (
+            <div className="mt-6 rounded-2xl border border-amber-500/20 bg-amber-500/5 p-5">
+
+              <p className="font-medium text-amber-300">
+                Waiting for doctor assignment
+              </p>
+
+              <p className="mt-2 text-sm leading-6 text-slate-400">
+                Your account has been registered
+                successfully. A healthcare provider has
+                not yet been assigned to your account.
+              </p>
+
+            </div>
+          )}
+
         </section>
 
         {/* ======================================
             ACCOUNT + DEVICE
         ====================================== */}
         <section className="mt-8 grid gap-6 lg:grid-cols-3">
+
           {/* ACCOUNT DETAILS */}
           <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 lg:col-span-2">
+
             <div>
               <p className="text-sm text-slate-500">
                 Personal Information
@@ -359,6 +504,7 @@ export default function PatientProfilePage() {
               onSubmit={handleSave}
               className="mt-7 space-y-5"
             >
+
               {/* FULL NAME */}
               <div>
                 <label className="mb-2 block text-sm font-medium text-slate-300">
@@ -412,6 +558,7 @@ export default function PatientProfilePage() {
               </div>
 
               <div className="flex flex-wrap gap-3 pt-2">
+
                 <button
                   type="submit"
                   disabled={saving}
@@ -429,6 +576,7 @@ export default function PatientProfilePage() {
                 >
                   Change Password
                 </button>
+
               </div>
             </form>
           </div>
@@ -437,6 +585,7 @@ export default function PatientProfilePage() {
               CONNECTED DEVICE
           ================================== */}
           <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
+
             <p className="text-sm text-slate-500">
               Connected Device
             </p>
@@ -447,6 +596,7 @@ export default function PatientProfilePage() {
 
             {!device ? (
               <div className="mt-8 text-center">
+
                 <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-slate-800 font-bold text-slate-400">
                   !
                 </div>
@@ -459,11 +609,14 @@ export default function PatientProfilePage() {
                   There is currently no smart inhaler
                   connected to this account.
                 </p>
+
               </div>
             ) : (
               <>
                 <div className="mt-6 rounded-2xl border border-cyan-500/20 bg-cyan-500/5 p-5">
+
                   <div className="flex items-center justify-between gap-3">
+
                     <span className="rounded-full bg-cyan-500/10 px-3 py-1 text-xs font-semibold text-cyan-400">
                       {device.device_code}
                     </span>
@@ -479,15 +632,18 @@ export default function PatientProfilePage() {
                         ? "Online"
                         : "Offline"}
                     </span>
+
                   </div>
 
                   <h3 className="mt-4 font-semibold">
                     {device.device_name ||
                       "SIMS Smart Inhaler"}
                   </h3>
+
                 </div>
 
                 <div className="mt-6 space-y-4">
+
                   <InfoRow
                     label="Remaining"
                     value={`${device.remaining_doses} doses`}
@@ -497,6 +653,7 @@ export default function PatientProfilePage() {
                     label="Total Capacity"
                     value={`${device.total_doses} doses`}
                   />
+
                 </div>
 
                 <button
@@ -510,6 +667,7 @@ export default function PatientProfilePage() {
                 </button>
               </>
             )}
+
           </div>
         </section>
 
@@ -517,6 +675,7 @@ export default function PatientProfilePage() {
             SECURITY
         ====================================== */}
         <section className="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-6">
+
           <p className="text-sm text-slate-500">
             Account Security
           </p>
@@ -526,6 +685,7 @@ export default function PatientProfilePage() {
           </h2>
 
           <div className="mt-6 flex flex-col gap-5 rounded-xl border border-slate-800 bg-slate-950/50 p-5 sm:flex-row sm:items-center sm:justify-between">
+
             <div>
               <p className="font-medium text-white">
                 Password
@@ -544,6 +704,7 @@ export default function PatientProfilePage() {
             >
               Change Password
             </button>
+
           </div>
         </section>
 
@@ -551,13 +712,16 @@ export default function PatientProfilePage() {
             DISCLAIMER
         ====================================== */}
         <section className="mt-6 rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+
           <p className="text-sm leading-6 text-slate-400">
             SIMS-Cloud stores account and smart inhaler
             information for monitoring purposes. Your
             account credentials should be kept private and
             should not be shared with other users.
           </p>
+
         </section>
+
       </div>
     </main>
   );
@@ -575,6 +739,7 @@ function SummaryCard({
 }) {
   return (
     <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
+
       <p className="text-sm text-slate-500">
         {title}
       </p>
@@ -582,6 +747,7 @@ function SummaryCard({
       <p className="mt-3 break-words text-xl font-bold text-white">
         {value}
       </p>
+
     </div>
   );
 }
@@ -598,6 +764,7 @@ function InfoRow({
 }) {
   return (
     <div className="flex items-center justify-between gap-5 border-b border-slate-800 pb-4">
+
       <span className="text-sm text-slate-400">
         {label}
       </span>
@@ -605,8 +772,23 @@ function InfoRow({
       <span className="text-right text-sm font-medium text-white">
         {value}
       </span>
+
     </div>
   );
+}
+
+// ==========================================
+// INITIALS
+// ==========================================
+function getInitials(name: string) {
+  return name
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) =>
+      part.charAt(0).toUpperCase()
+    )
+    .join("");
 }
 
 // ==========================================
