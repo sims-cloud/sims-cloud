@@ -1,10 +1,18 @@
 "use client";
 
-import Image from "next/image";
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import DoctorNav from "@/app/components/DoctorNav";
+
+import {
+  analyzeInhalerUsage,
+  type UsageRecord,
+} from "@/lib/inhalerAnalysis";
+
+// ==========================================
+// TYPES
+// ==========================================
 
 type Profile = {
   id: string;
@@ -20,6 +28,8 @@ type Device = {
   remaining_doses: number;
   status: string;
   last_sync: string | null;
+  battery_percentage: number | null;
+  battery_updated_at: string | null;
 };
 
 type Usage = {
@@ -27,299 +37,619 @@ type Usage = {
   sensor_value: number | null;
   activation_detected: boolean;
   remaining_doses: number | null;
-  used_at: string;
+  used_at: string | null;
 };
 
-export default function PatientDetailPage() {
-  const router = useRouter();
-  const params = useParams();
+// ==========================================
+// LOAD 30 DAYS OF ANALYSIS DATA
+// ==========================================
 
+async function loadAnalysisData(
+  patientId: string,
+  deviceId: string,
+  now: number
+): Promise<UsageRecord[]> {
+
+  const offset = 8 * 60 * 60 * 1000;
+  const day = 86400000;
+
+  const startTime =
+    Math.floor((now + offset) / day) * day
+    - offset
+    - 29 * day;
+
+  const records: UsageRecord[] = [];
+
+  let lastId: number | null = null;
+
+  while (true) {
+
+    let query = supabase
+      .from("inhaler_usage")
+      .select("id, activation_detected, used_at")
+      .eq("patient_id", patientId)
+      .eq("device_id", deviceId)
+      .eq("activation_detected", true)
+      .gte("used_at", new Date(startTime).toISOString())
+      .lte("used_at", new Date(now).toISOString())
+      .order("id", { ascending: true })
+      .limit(500);
+
+    if (lastId !== null) {
+      query = query.gt("id", lastId);
+    }
+
+    const { data, error } = await query;
+
+    if (error) throw error;
+
+    if (!data || data.length === 0) break;
+
+    const nextId: number = data[data.length - 1].id;
+
+    if (
+      !Number.isSafeInteger(nextId) ||
+      (lastId !== null && nextId <= lastId)
+    ) {
+      throw new Error("Invalid usage record ID");
+    }
+
+    records.push(...data);
+
+    lastId = nextId;
+  }
+
+  return records;
+}
+
+// ==========================================
+// MAIN PAGE
+// ==========================================
+
+export default function PatientDetailPage() {
+
+  const params = useParams();
   const patientId = params.patientId as string;
 
-  const [patient, setPatient] = useState<Profile | null>(null);
-  const [device, setDevice] = useState<Device | null>(null);
-  const [usage, setUsage] = useState<Usage[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [message, setMessage] = useState("");
-  const [currentTime, setCurrentTime] = useState(Date.now());
+  return (
+    <PatientDetails
+      key={patientId}
+      patientId={patientId}
+    />
+  );
+}
+
+function PatientDetails({
+  patientId,
+}: {
+  patientId: string;
+}) {
+
+  const router = useRouter();
+
+  const [patient, setPatient] =
+    useState<Profile | null>(null);
+
+  const [device, setDevice] =
+    useState<Device | null>(null);
+
+  const [usage, setUsage] =
+    useState<Usage[]>([]);
+
+  const [analysisData, setAnalysisData] =
+    useState<UsageRecord[]>([]);
+
+  const [analysisTime, setAnalysisTime] =
+    useState(Date.now());
+
+  const [totalUsage, setTotalUsage] =
+    useState<number | null>(null);
+
+  const [loading, setLoading] =
+    useState(true);
+
+  const [message, setMessage] =
+    useState("");
+
+  const [currentTime, setCurrentTime] =
+    useState(Date.now());
+
+  const [refreshKey, setRefreshKey] =
+    useState(0);
+
+  // ==========================================
+  // REALTIME CLOCK
+  // ==========================================
 
   useEffect(() => {
-    if (!patientId) {
-      return;
-    }
 
-    let active = true;
-    let usageChannel: ReturnType<typeof supabase.channel> | null = null;
-    let deviceChannel: ReturnType<typeof supabase.channel> | null = null;
-
-    async function setupPatient() {
-      const result = await loadPatient();
-
-      if (!result || !active) {
-        return;
-      }
-
-      usageChannel = supabase
-        .channel(`doctor-patient-usage-${patientId}`)
-        .on(
-          "postgres_changes",
-          {
-            event: "INSERT",
-            schema: "public",
-            table: "inhaler_usage",
-            filter: `patient_id=eq.${patientId}`,
-          },
-          (payload) => {
-            const newUsage = payload.new as Usage;
-
-            setUsage((currentUsage) => {
-              const exists = currentUsage.some(
-                (item) => item.id === newUsage.id
-              );
-
-              if (exists) {
-                return currentUsage;
-              }
-
-              return [newUsage, ...currentUsage].slice(0, 100);
-            });
-          }
-        )
-        .subscribe();
-
-      deviceChannel = supabase
-        .channel(`doctor-patient-device-${patientId}`)
-        .on(
-          "postgres_changes",
-          {
-            event: "UPDATE",
-            schema: "public",
-            table: "devices",
-            filter: `patient_id=eq.${patientId}`,
-          },
-          (payload) => {
-            const updatedDevice = payload.new as Device;
-            setDevice(updatedDevice);
-          }
-        )
-        .subscribe();
-    }
-
-    setupPatient();
-
-    return () => {
-      active = false;
-
-      if (usageChannel) {
-        supabase.removeChannel(usageChannel);
-      }
-
-      if (deviceChannel) {
-        supabase.removeChannel(deviceChannel);
-      }
-    };
-  }, [patientId, router]);
-
-  // Re-check heartbeat age every second.
-  useEffect(() => {
     const timer = setInterval(() => {
       setCurrentTime(Date.now());
     }, 1000);
 
-    return () => {
-      clearInterval(timer);
-    };
+    return () => clearInterval(timer);
+
   }, []);
 
-  async function loadPatient() {
-    try {
-      setLoading(true);
-      setMessage("");
+  const analysisDay = Math.floor(
+    (currentTime + 8 * 60 * 60 * 1000) /
+    86400000
+  );
 
-      // ==========================================
-      // 1. CHECK CURRENT LOGIN
-      // ==========================================
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
+  // ==========================================
+  // LOAD PATIENT + REALTIME
+  // ==========================================
 
-      if (!user) {
-        router.push("/login");
+  useEffect(() => {
+
+    if (!patientId) return;
+
+    let active = true;
+    let busy = false;
+    let queued = false;
+
+    let channel:
+      ReturnType<typeof supabase.channel> | null = null;
+
+    let selectedDeviceId: string | null = null;
+
+    async function loadActivity(deviceId: string) {
+
+      if (!active) return;
+
+      if (busy) {
+        queued = true;
         return;
       }
 
-      // ==========================================
-      // 2. MAKE SURE CURRENT USER IS DOCTOR
-      // ==========================================
-      const { data: doctorProfile, error: doctorError } =
-        await supabase
+      busy = true;
+
+      try {
+
+        const now = Date.now();
+
+        const [
+          historyResult,
+          analysisRecords,
+          totalResult,
+        ] = await Promise.all([
+
+          supabase
+            .from("inhaler_usage")
+            .select(
+              "id, sensor_value, activation_detected, remaining_doses, used_at"
+            )
+            .eq("patient_id", patientId)
+            .eq("device_id", deviceId)
+            .order("used_at", {
+              ascending: false,
+              nullsFirst: false,
+            })
+            .order("id", {
+              ascending: false,
+            })
+            .limit(100),
+
+          loadAnalysisData(
+            patientId,
+            deviceId,
+            now
+          ),
+
+          supabase
+            .from("inhaler_usage")
+            .select("id", {
+              count: "exact",
+              head: true,
+            })
+            .eq("patient_id", patientId)
+            .eq("device_id", deviceId)
+            .eq("activation_detected", true),
+
+        ]);
+
+        if (!active) return;
+
+        if (historyResult.error) {
+          throw historyResult.error;
+        }
+
+        setUsage(historyResult.data || []);
+
+        setAnalysisData(analysisRecords);
+
+        setAnalysisTime(now);
+
+        setTotalUsage(
+          totalResult.error
+            ? null
+            : totalResult.count
+        );
+
+        setMessage("");
+
+      } catch (error) {
+
+        console.error("Activity error:", error);
+
+        if (active) {
+          setMessage(
+            "Unable to load patient activity."
+          );
+        }
+
+      } finally {
+
+        busy = false;
+
+        if (queued && active) {
+          queued = false;
+          void loadActivity(deviceId);
+        }
+      }
+    }
+
+    async function setupPatient() {
+
+      try {
+
+        setLoading(true);
+        setMessage("");
+
+        // ==========================================
+        // CHECK LOGIN
+        // ==========================================
+
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+
+        if (!active) return;
+
+        if (!user) {
+          router.replace("/login");
+          return;
+        }
+
+        // ==========================================
+        // VERIFY DOCTOR
+        // ==========================================
+
+        const {
+          data: doctorProfile,
+          error: doctorError,
+        } = await supabase
           .from("profiles")
           .select("id, full_name, role")
           .eq("id", user.id)
           .single();
 
-      if (doctorError || !doctorProfile) {
-        setMessage("Unable to verify doctor account.");
-        return;
-      }
+        if (!active) return;
 
-      if (doctorProfile.role !== "doctor") {
-        if (doctorProfile.role === "patient") {
-          router.push("/patient/dashboard");
+        if (doctorError || !doctorProfile) {
+          setMessage(
+            "Unable to verify doctor account."
+          );
           return;
         }
 
-        router.push("/login");
-        return;
-      }
+        if (doctorProfile.role !== "doctor") {
 
-      // ==========================================
-      // 3. GET SELECTED PATIENT
-      // ==========================================
-      const { data: patientData, error: patientError } =
-        await supabase
+          router.replace(
+            doctorProfile.role === "patient"
+              ? "/patient/dashboard"
+              : "/login"
+          );
+
+          return;
+        }
+
+        // ==========================================
+        // VERIFY DOCTOR-PATIENT ASSIGNMENT
+        // ==========================================
+
+        const {
+          data: assignment,
+          error: assignmentError,
+        } = await supabase
+          .from("doctor_patients")
+          .select("patient_id")
+          .eq("doctor_id", user.id)
+          .eq("patient_id", patientId)
+          .limit(1)
+          .maybeSingle();
+
+        if (!active) return;
+
+        if (assignmentError) {
+
+          console.error(
+            "Assignment error:",
+            assignmentError
+          );
+
+          setMessage(
+            "Unable to verify patient assignment."
+          );
+
+          return;
+        }
+
+        if (!assignment) {
+          setMessage(
+            "This patient is not assigned to your account."
+          );
+          return;
+        }
+
+        // ==========================================
+        // GET PATIENT PROFILE
+        // ==========================================
+
+        const {
+          data: patientData,
+          error: patientError,
+        } = await supabase
           .from("profiles")
           .select("id, full_name, role")
           .eq("id", patientId)
           .eq("role", "patient")
           .maybeSingle();
 
-      if (patientError) {
-        console.error(patientError);
-        setMessage("Unable to load patient information.");
-        return;
-      }
+        if (!active) return;
 
-      if (!patientData) {
-        setMessage("Patient not found.");
-        return;
-      }
+        if (patientError || !patientData) {
+          setMessage(
+            "Unable to load patient information."
+          );
+          return;
+        }
 
-      setPatient(patientData);
+        setPatient(patientData);
 
-      // ==========================================
-      // 4. GET PATIENT DEVICE
-      // ==========================================
-      const { data: deviceData, error: deviceError } =
-        await supabase
+        // ==========================================
+        // GET DEVICE + BATTERY INFORMATION
+        // ==========================================
+
+        const {
+          data: deviceData,
+          error: deviceError,
+        } = await supabase
           .from("devices")
           .select(
-            "id, device_code, device_name, total_doses, remaining_doses, status, last_sync"
+            "id, device_code, device_name, total_doses, remaining_doses, status, last_sync, battery_percentage, battery_updated_at"
           )
           .eq("patient_id", patientId)
+          .order("id", { ascending: true })
           .limit(1)
           .maybeSingle();
 
-      if (deviceError) {
-        console.error(deviceError);
-        setMessage("Unable to load patient device.");
-        return;
-      }
+        if (!active) return;
 
-      setDevice(deviceData || null);
+        if (deviceError) {
 
-      // ==========================================
-      // 5. GET PATIENT USAGE HISTORY
-      // ==========================================
-      const { data: usageData, error: usageError } =
-        await supabase
-          .from("inhaler_usage")
-          .select(
-            "id, sensor_value, activation_detected, remaining_doses, used_at"
+          console.error(
+            "Device error:",
+            deviceError
+          );
+
+          setMessage(
+            "Unable to load patient device."
+          );
+
+          return;
+        }
+
+        setDevice(deviceData || null);
+
+        if (!deviceData) {
+          return;
+        }
+
+        selectedDeviceId = deviceData.id;
+
+        // ==========================================
+        // LOAD PATIENT ACTIVITY
+        // ==========================================
+
+        await loadActivity(deviceData.id);
+
+        if (!active) return;
+
+        // ==========================================
+        // SUPABASE REALTIME
+        // ==========================================
+
+        channel = supabase
+          .channel(
+            `doctor-patient-detail-${patientId}`
           )
-          .eq("patient_id", patientId)
-          .order("used_at", { ascending: false })
-          .limit(100);
+          .on(
+            "postgres_changes",
+            {
+              event: "INSERT",
+              schema: "public",
+              table: "inhaler_usage",
+              filter: `patient_id=eq.${patientId}`,
+            },
+            (payload) => {
 
-      if (usageError) {
-        console.error(usageError);
-        setMessage("Unable to load patient usage history.");
-        return;
+              if (
+                active &&
+                payload.new.device_id === deviceData.id
+              ) {
+                void loadActivity(deviceData.id);
+              }
+
+            }
+          )
+          .on(
+            "postgres_changes",
+            {
+              event: "UPDATE",
+              schema: "public",
+              table: "inhaler_usage",
+              filter: `patient_id=eq.${patientId}`,
+            },
+            () => {
+
+              if (active) {
+                void loadActivity(deviceData.id);
+              }
+
+            }
+          )
+          .on(
+            "postgres_changes",
+            {
+              event: "UPDATE",
+              schema: "public",
+              table: "devices",
+              filter: `patient_id=eq.${patientId}`,
+            },
+            (payload) => {
+
+              const updatedDevice =
+                payload.new as Device;
+
+              if (
+                active &&
+                updatedDevice.id === deviceData.id
+              ) {
+                setDevice(updatedDevice);
+              }
+
+            }
+          )
+          .subscribe((status) => {
+
+            if (
+              active &&
+              status === "SUBSCRIBED"
+            ) {
+              void loadActivity(deviceData.id);
+            }
+
+          });
+
+      } catch (error) {
+
+        console.error("Patient error:", error);
+
+        if (active) {
+          setMessage(
+            "Something went wrong while loading patient data."
+          );
+        }
+
+      } finally {
+
+        if (active) {
+          setLoading(false);
+        }
+
+      }
+    }
+
+    void setupPatient();
+
+    const handleFocus = () => {
+
+      if (active && selectedDeviceId) {
+        void loadActivity(selectedDeviceId);
       }
 
-      setUsage(usageData || []);
+    };
 
-      return true;
-    } catch (error) {
-      console.error(error);
-      setMessage("Something went wrong while loading patient data.");
-    } finally {
-      setLoading(false);
-    }
-  }
+    window.addEventListener("focus", handleFocus);
+
+    return () => {
+
+      active = false;
+
+      window.removeEventListener(
+        "focus",
+        handleFocus
+      );
+
+      if (channel) {
+        void supabase.removeChannel(channel);
+      }
+
+    };
+
+  }, [patientId, router, refreshKey, analysisDay]);
+
+  // ==========================================
+  // DOCTOR SMART ANALYSIS
+  // ==========================================
+
+  const smartAnalysis = useMemo(() => {
+
+    return analyzeInhalerUsage(
+      analysisData,
+      analysisTime
+    );
+
+  }, [analysisData, analysisTime]);
 
   // ==========================================
   // TODAY USAGE
   // ==========================================
-  const todayUsage = useMemo(() => {
-    const today = new Date();
 
-    return usage.filter((item) => {
-      if (!item.activation_detected) return false;
-
-      const date = new Date(item.used_at);
-
-      return (
-        date.getFullYear() === today.getFullYear() &&
-        date.getMonth() === today.getMonth() &&
-        date.getDate() === today.getDate()
-      );
-    }).length;
-  }, [usage]);
-
-  // ==========================================
-  // TOTAL USAGE
-  // ==========================================
-  const totalUsage = useMemo(() => {
-    return usage.filter(
-      (item) => item.activation_detected
-    ).length;
-  }, [usage]);
+  const todayUsage = smartAnalysis.todayCount;
 
   // ==========================================
   // LAST USAGE
   // ==========================================
+
   const lastUsage = useMemo(() => {
+
     return usage.find(
-      (item) => item.activation_detected
+      (item) =>
+        item.activation_detected &&
+        item.used_at !== null &&
+        Date.parse(item.used_at) <= analysisTime
     );
-  }, [usage]);
+
+  }, [usage, analysisTime]);
 
   // ==========================================
-  // 7 DAY DATA
+  // WEEKLY CHART
   // ==========================================
+
   const weeklyData = useMemo(() => {
+
     const result = [];
 
     for (let i = 6; i >= 0; i--) {
-      const start = new Date();
 
-      start.setHours(0, 0, 0, 0);
-      start.setDate(start.getDate() - i);
-
-      const end = new Date(start);
-      end.setDate(end.getDate() + 1);
-
-      const count = usage.filter((item) => {
-        const date = new Date(item.used_at);
-
-        return (
-          item.activation_detected &&
-          date >= start &&
-          date < end
-        );
-      }).length;
+      const date = new Date(
+        analysisTime - i * 86400000
+      );
 
       result.push({
-        day: start.toLocaleDateString("en-MY", {
+
+        day: date.toLocaleDateString("en-MY", {
           weekday: "short",
+          timeZone: "Asia/Kuala_Lumpur",
         }),
-        count,
+
+        date: date.toLocaleDateString("en-MY", {
+          day: "2-digit",
+          month: "short",
+          timeZone: "Asia/Kuala_Lumpur",
+        }),
+
+        count: smartAnalysis.dailyCounts[i] ?? 0,
+
       });
+
     }
 
     return result;
-  }, [usage]);
+
+  }, [smartAnalysis, analysisTime]);
 
   const maxUsage = Math.max(
     ...weeklyData.map((item) => item.count),
@@ -327,54 +657,148 @@ export default function PatientDetailPage() {
   );
 
   // ==========================================
-  // DEVICE CONNECTION STATUS
-  // Heartbeat every 3 seconds.
-  // Offline after 8 seconds without heartbeat.
+  // DEVICE ONLINE STATUS
   // ==========================================
-  const DEVICE_OFFLINE_AFTER = 8 * 1000;
+
+  const DEVICE_OFFLINE_AFTER = 8000;
 
   const isDeviceOnline = useMemo(() => {
-    if (!device?.last_sync) {
-      return false;
-    }
 
-    const lastSyncTime = new Date(device.last_sync).getTime();
+    if (!device?.last_sync) return false;
+
+    const lastSyncTime =
+      new Date(device.last_sync).getTime();
 
     if (Number.isNaN(lastSyncTime)) {
       return false;
     }
 
-    return currentTime - lastSyncTime <= DEVICE_OFFLINE_AFTER;
+    const age = currentTime - lastSyncTime;
+
+    return age >= -2000 &&
+      age <= DEVICE_OFFLINE_AFTER;
+
   }, [device?.last_sync, currentTime]);
 
   // ==========================================
-  // PROTOTYPE REVIEW STATUS
+  // BATTERY MONITORING
   // ==========================================
+
+  const batteryPercentage =
+    device?.battery_percentage ?? null;
+
+  const hasBattery =
+    batteryPercentage !== null &&
+    Number.isFinite(batteryPercentage) &&
+    batteryPercentage >= 0 &&
+    batteryPercentage <= 100;
+
+  const lowBattery =
+    hasBattery &&
+    batteryPercentage !== null &&
+    batteryPercentage < 20;
+
+  const batteryStatus =
+    !hasBattery || batteryPercentage === null
+      ? "Not Available"
+      : batteryPercentage < 20
+      ? "Low Battery"
+      : batteryPercentage <= 50
+      ? "Medium"
+      : "Good";
+
+  const batteryTextColor =
+    !hasBattery || batteryPercentage === null
+      ? "text-slate-400"
+      : batteryPercentage < 20
+      ? "text-red-400"
+      : batteryPercentage <= 50
+      ? "text-amber-400"
+      : "text-emerald-400";
+
+  const batteryBarColor =
+    !hasBattery || batteryPercentage === null
+      ? "bg-slate-600"
+      : batteryPercentage < 20
+      ? "bg-red-500"
+      : batteryPercentage <= 50
+      ? "bg-amber-400"
+      : "bg-emerald-400";
+
+  // ==========================================
+  // DOSE LEVEL
+  // ==========================================
+
+  const dosePercentage =
+    device && device.total_doses > 0
+      ? Math.max(
+          0,
+          Math.min(
+            100,
+            (device.remaining_doses /
+              device.total_doses) * 100
+          )
+        )
+      : 0;
+
+  const lowDose =
+    device !== null &&
+    device.remaining_doses <= 20;
+
+  // ==========================================
+  // PROTOTYPE REVIEW INDICATORS
+  // ==========================================
+
+  const hasPatternAlert =
+    smartAnalysis.patternAlerts.some(
+      (alert) => alert.type === "attention"
+    );
+
   const needsReview =
     todayUsage >= 4 ||
-    (device ? device.remaining_doses <= 20 : false);
+    lowDose ||
+    hasPatternAlert;
+
+  // ==========================================
+  // LOADING SCREEN
+  // ==========================================
 
   if (loading) {
+
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-950 text-white">
+
         <div className="text-center">
+
           <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-slate-700 border-t-cyan-400" />
 
           <p className="mt-4 text-sm text-slate-400">
             Loading patient data...
           </p>
+
         </div>
+
       </main>
     );
+
   }
 
+  // ==========================================
+  // DASHBOARD UI
+  // ==========================================
+
   return (
+
     <main className="min-h-screen bg-slate-950 text-white">
+
       <DoctorNav />
 
-      <div className="mx-auto max-w-7xl px-6 py-8">
+      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+
         {message ? (
+
           <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-6">
+
             <p className="font-semibold text-red-400">
               {message}
             </p>
@@ -387,12 +811,19 @@ export default function PatientDetailPage() {
             >
               Return to Doctor Dashboard
             </button>
+
           </div>
+
         ) : (
+
           <>
+
             {/* PATIENT HEADER */}
+
             <section className="flex flex-col justify-between gap-5 md:flex-row md:items-end">
+
               <div>
+
                 <p className="text-sm font-semibold uppercase tracking-[0.2em] text-cyan-400">
                   Patient Monitoring
                 </p>
@@ -402,39 +833,66 @@ export default function PatientDetailPage() {
                 </h1>
 
                 <p className="mt-3 text-slate-400">
-                  Smart inhaler monitoring and usage history.
+                  Smart inhaler monitoring and
+                  personalised activity analysis.
                 </p>
+
               </div>
 
-              <div>
-                <span
-                  className={`rounded-full px-4 py-2 text-sm font-semibold ${
-                    needsReview
-                      ? "bg-amber-500/10 text-amber-400"
-                      : "bg-emerald-500/10 text-emerald-400"
-                  }`}
+              <div className="flex flex-wrap items-center gap-3">
+
+                {device && (
+
+                  <span
+                    className={`rounded-full px-4 py-2 text-sm font-semibold ${
+                      needsReview
+                        ? "bg-amber-500/10 text-amber-400"
+                        : "bg-cyan-500/10 text-cyan-400"
+                    }`}
+                  >
+                    {needsReview
+                      ? "Needs Review"
+                      : "No Review Flags"}
+                  </span>
+
+                )}
+
+                <button
+                  onClick={() =>
+                    setRefreshKey((value) => value + 1)
+                  }
+                  className="rounded-xl border border-slate-700 px-4 py-2 text-sm text-slate-300 transition hover:border-cyan-400"
                 >
-                  {needsReview
-                    ? "Needs Review"
-                    : "Normal"}
-                </span>
+                  Refresh
+                </button>
+
               </div>
+
             </section>
 
             {!device ? (
+
               <section className="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-8 text-center">
+
                 <h2 className="text-xl font-semibold">
                   No smart inhaler assigned
                 </h2>
 
                 <p className="mt-2 text-slate-400">
-                  This patient currently has no SIMS-Cloud device.
+                  This patient currently has no
+                  SIMS-Cloud device.
                 </p>
+
               </section>
+
             ) : (
+
               <>
-                {/* SUMMARY */}
+
+                {/* SUMMARY CARDS */}
+
                 <section className="mt-8 grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
+
                   <SummaryCard
                     title="Today's Usage"
                     value={todayUsage.toString()}
@@ -450,51 +908,91 @@ export default function PatientDetailPage() {
                   <SummaryCard
                     title="Last Usage"
                     value={
-                      lastUsage
+                      lastUsage?.used_at
                         ? formatTime(lastUsage.used_at)
-                        : "No usage"
+                        : "--"
                     }
                     subtitle={
-                      lastUsage
+                      lastUsage?.used_at
                         ? formatDate(lastUsage.used_at)
-                        : "No record"
+                        : "No dated record"
                     }
                   />
 
                   <SummaryCard
                     title="Total Usage"
-                    value={totalUsage.toString()}
-                    subtitle="available records"
+                    value={totalUsage?.toString() ?? "--"}
+                    subtitle="recorded activations"
                   />
+
                 </section>
 
-                {/* DEVICE + TREND */}
-                <section className="mt-8 grid gap-6 lg:grid-cols-3">
-                  {/* DEVICE */}
-                  <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
-                    <p className="text-sm text-slate-500">
-                      Connected Device
+                {/* LOW BATTERY ALERT */}
+
+                {lowBattery && (
+
+                  <section className="mt-6 rounded-2xl border border-red-500/30 bg-red-500/5 p-5">
+
+                    <h3 className="font-semibold text-red-400">
+                      Low Battery Alert
+                    </h3>
+
+                    <p className="mt-2 text-sm text-slate-300">
+                      The last recorded device battery
+                      level was {batteryPercentage}%.
                     </p>
 
-                    <h2 className="mt-1 text-xl font-semibold">
+                    <p className="mt-2 text-xs text-slate-400">
+                      Last updated:{" "}
+                      {device.battery_updated_at
+                        ? formatDateTime(
+                            device.battery_updated_at
+                          )
+                        : "Unknown"}
+                    </p>
+
+                  </section>
+
+                )}
+
+                {/* DEVICE AND CHART */}
+
+                <section className="mt-8 grid gap-6 lg:grid-cols-3">
+
+                  {/* CONNECTED DEVICE */}
+
+                  <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
+
+                    <div className="flex items-center justify-between gap-3">
+
+                      <p className="text-sm text-slate-400">
+                        Connected Device
+                      </p>
+
+                      <span
+                        className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                          isDeviceOnline
+                            ? "bg-emerald-500/10 text-emerald-400"
+                            : "bg-red-500/10 text-red-400"
+                        }`}
+                      >
+                        {isDeviceOnline
+                          ? "Online"
+                          : "Offline"}
+                      </span>
+
+                    </div>
+
+                    <h2 className="mt-2 text-xl font-bold">
                       {device.device_name ||
                         "SIMS Smart Inhaler"}
                     </h2>
 
                     <div className="mt-6 space-y-4">
+
                       <InfoRow
                         label="Device ID"
                         value={device.device_code}
-                      />
-
-                      <InfoRow
-                        label="Status"
-                        value={isDeviceOnline ? "Online" : "Offline"}
-                        valueClassName={
-                          isDeviceOnline
-                            ? "text-emerald-400"
-                            : "text-red-400"
-                        }
                       />
 
                       <InfoRow
@@ -517,113 +1015,503 @@ export default function PatientDetailPage() {
                             : "No sync"
                         }
                       />
+
                     </div>
 
+                    {/* BATTERY MONITORING */}
+
+                    <div className="mt-6 rounded-xl border border-slate-700 bg-slate-950/60 p-4">
+
+                      <div className="flex items-center justify-between">
+
+                        <div className="flex items-center gap-2">
+
+                          <svg
+                            width="26"
+                            height="16"
+                            viewBox="0 0 28 16"
+                            fill="none"
+                            className={batteryTextColor}
+                            aria-hidden="true"
+                          >
+
+                            <rect
+                              x="1"
+                              y="1"
+                              width="23"
+                              height="14"
+                              rx="3"
+                              stroke="currentColor"
+                              strokeWidth="1.5"
+                            />
+
+                            <rect
+                              x="25"
+                              y="5"
+                              width="2"
+                              height="6"
+                              rx="1"
+                              fill="currentColor"
+                            />
+
+                            {hasBattery && (
+
+                              <rect
+                                x="3"
+                                y="3"
+                                width={
+                                  ((batteryPercentage ?? 0)
+                                    / 100) * 19
+                                }
+                                height="10"
+                                rx="1"
+                                fill="currentColor"
+                              />
+
+                            )}
+
+                          </svg>
+
+                          <span className="text-sm text-slate-300">
+                            Battery Level
+                          </span>
+
+                        </div>
+
+                        <span
+                          className={`text-lg font-bold ${batteryTextColor}`}
+                        >
+                         {hasBattery
+  ? `${batteryPercentage}%`
+  : "--"}
+                        </span>
+
+                      </div>
+
+                      {hasBattery && (
+
+                        <div className="mt-4 h-2 overflow-hidden rounded-full bg-slate-800">
+
+                          <div
+                            className={`h-full rounded-full transition-all duration-500 ${batteryBarColor}`}
+                            style={{
+                              width: `${batteryPercentage}%`,
+                            }}
+                          />
+
+                        </div>
+
+                      )}
+
+                      <p
+                        className={`mt-3 text-sm font-semibold ${batteryTextColor}`}
+                      >
+                        {batteryStatus}
+                      </p>
+
+                      <p className="mt-2 text-xs text-slate-400">
+                        Last updated:{" "}
+                        {device.battery_updated_at
+                          ? formatDateTime(
+                              device.battery_updated_at
+                            )
+                          : "No battery reading"}
+                      </p>
+
+                    </div>
+
+                    {/* DOSE LEVEL */}
+
                     <div className="mt-6">
+
                       <div className="flex justify-between text-sm">
+
                         <span className="text-slate-400">
                           Dose Level
                         </span>
 
-                        <span className="font-semibold text-cyan-400">
-                          {device.remaining_doses} /{" "}
-                          {device.total_doses}
+                        <span
+                          className={`font-semibold ${
+                            lowDose
+                              ? "text-amber-400"
+                              : "text-cyan-400"
+                          }`}
+                        >
+                          {Math.round(dosePercentage)}%
                         </span>
+
                       </div>
 
                       <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-800">
+
                         <div
-                          className="h-full rounded-full bg-cyan-400"
+                          className={`h-full rounded-full ${
+                            lowDose
+                              ? "bg-amber-400"
+                              : "bg-cyan-400"
+                          }`}
                           style={{
-                            width: `${Math.max(
-                              0,
-                              Math.min(
-                                100,
-                                (device.remaining_doses /
-                                  device.total_doses) *
-                                  100
-                              )
-                            )}%`,
+                            width: `${dosePercentage}%`,
                           }}
                         />
+
                       </div>
+
                     </div>
+
                   </div>
 
-                  {/* 7 DAY CHART */}
+                  {/* WEEKLY CHART */}
+
                   <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 lg:col-span-2">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <p className="text-sm text-slate-500">
-                          Usage Analytics
-                        </p>
 
-                        <h2 className="mt-1 text-xl font-semibold">
-                          7-Day Usage Trend
-                        </h2>
-                      </div>
+                    <p className="text-sm text-slate-400">
+                      Usage Analytics
+                    </p>
 
-                      <span className="rounded-full bg-cyan-500/10 px-3 py-1 text-xs font-semibold text-cyan-400">
-                        Last 7 Days
-                      </span>
-                    </div>
+                    <h2 className="mt-2 text-xl font-semibold">
+                      7-Day Usage Trend
+                    </h2>
 
-                    <div className="mt-8 flex h-56 items-end justify-between gap-3">
-                      {weeklyData.map((item, index) => (
+                    <div className="mt-10 flex h-64 items-end justify-between gap-2 sm:gap-4">
+
+                      {weeklyData.map((item) => (
+
                         <UsageBar
-                          key={`${item.day}-${index}`}
+                          key={item.date}
                           day={item.day}
+                          date={item.date}
                           value={item.count}
                           max={maxUsage}
                         />
+
                       ))}
+
                     </div>
+
+                    <div className="mt-8 grid grid-cols-2 gap-4">
+
+                      <SummaryCard
+                        title="Weekly Activations"
+                        value={smartAnalysis.last7Days.toString()}
+                        subtitle="Last 7 days"
+                      />
+
+                      <SummaryCard
+                        title="Previous Week"
+                        value={smartAnalysis.previous7Days.toString()}
+                        subtitle="Previous 7 days"
+                      />
+
+                    </div>
+
                   </div>
+
                 </section>
 
-                {/* ALERT */}
-                {needsReview && (
+                {/* REVIEW ALERT */}
+
+                {(todayUsage >= 4 || lowDose) && (
+
                   <section className="mt-8 rounded-2xl border border-amber-500/20 bg-amber-500/5 p-5">
+
                     <p className="font-semibold text-amber-300">
-                      Usage Pattern Review
+                      Usage Review
                     </p>
 
-                    <p className="mt-2 text-sm leading-6 text-slate-400">
-                      {todayUsage >= 4 &&
-                      device.remaining_doses <= 20
-                        ? "Higher inhaler usage and low estimated remaining doses have been detected."
-                        : todayUsage >= 4
-                        ? "Higher inhaler usage has been recorded today."
-                        : "The estimated number of remaining inhaler doses is low."}
-                    </p>
+                    {todayUsage >= 4 && (
+
+                      <p className="mt-2 text-sm text-slate-300">
+                        {todayUsage} activations recorded
+                        today. The prototype review
+                        threshold is 4 activations.
+                      </p>
+
+                    )}
+
+                    {lowDose && (
+
+                      <p className="mt-2 text-sm text-slate-300">
+                        The estimated remaining dose
+                        count is {device.remaining_doses}.
+                      </p>
+
+                    )}
+
                   </section>
+
                 )}
 
-                {/* HISTORY */}
-                <section className="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-6">
-                  <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                {/* DOCTOR SMART INSIGHTS */}
+
+                <section className="mt-8 rounded-2xl border border-cyan-500/20 bg-slate-900 p-6">
+
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+
                     <div>
-                      <p className="text-sm text-slate-500">
+
+                      <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-400">
+                        SIMS-CLOUD ANALYTICS
+                      </p>
+
+                      <h2 className="mt-2 text-2xl font-bold">
+                        Doctor Smart Insights
+                      </h2>
+
+                      <p className="mt-2 text-sm text-slate-400">
+                        Automated analysis of this
+                        patient's recorded inhaler activity.
+                      </p>
+
+                    </div>
+
+                    <span className="rounded-full border border-cyan-500/20 bg-cyan-500/10 px-4 py-2 text-xs font-semibold text-cyan-400">
+                      Pattern Analysis
+                    </span>
+
+                  </div>
+
+                  {/* INSIGHT CARDS */}
+
+                  <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+
+                    <SummaryCard
+                      title="Weekly Trend"
+                      value={
+                        smartAnalysis.percentageChange === null
+                          ? "--"
+                          : `${
+                              smartAnalysis.percentageChange > 0
+                                ? "+"
+                                : ""
+                            }${smartAnalysis.percentageChange}%`
+                      }
+                      subtitle={smartAnalysis.trend}
+                    />
+
+                    <SummaryCard
+                      title="Daily Average"
+                      value={smartAnalysis.dailyAverage.toFixed(2)}
+                      subtitle="Activations per day · 7 days"
+                    />
+
+                    <SummaryCard
+                      title="Night-time Usage"
+                      value={smartAnalysis.nightUsage.toString()}
+                      subtitle="10 PM – 6 AM · Last 7 days"
+                    />
+
+                    <SummaryCard
+                      title="30-Day Usage"
+                      value={smartAnalysis.last30Days.toString()}
+                      subtitle="Recorded activations"
+                    />
+
+                  </div>
+
+                  {/* PATTERN DETECTION */}
+
+                  <div className="mt-8">
+
+                    <h3 className="text-lg font-semibold">
+                      Usage Pattern Detection
+                    </h3>
+
+                    <div className="mt-4 space-y-3">
+
+                      {smartAnalysis.patternAlerts.length === 0 ? (
+
+                        <div className="rounded-xl border border-slate-700 bg-slate-950/50 p-5">
+
+                          <p className="font-semibold text-slate-300">
+                            No Pattern Changes Flagged
+                          </p>
+
+                          <p className="mt-2 text-sm text-slate-400">
+                            No changes matched the current
+                            detection rules.
+                          </p>
+
+                        </div>
+
+                      ) : (
+
+                        smartAnalysis.patternAlerts.map(
+                          (alert) => (
+
+                            <div
+                              key={alert.title}
+                              className={`rounded-xl border p-5 ${
+                                alert.type === "attention"
+                                  ? "border-amber-500/30 bg-amber-500/5"
+                                  : "border-blue-500/30 bg-blue-500/5"
+                              }`}
+                            >
+
+                              <div className="flex items-start gap-4">
+
+                                <div
+                                  aria-hidden="true"
+                                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-xl font-bold ${
+                                    alert.type === "attention"
+                                      ? "bg-amber-500/10 text-amber-400"
+                                      : "bg-blue-500/10 text-blue-400"
+                                  }`}
+                                >
+                                  {alert.type === "attention"
+                                    ? "!"
+                                    : "i"}
+                                </div>
+
+                                <div>
+
+                                  <p
+                                    className={`font-semibold ${
+                                      alert.type === "attention"
+                                        ? "text-amber-300"
+                                        : "text-blue-300"
+                                    }`}
+                                  >
+                                    {alert.title === "Building Your Usage Baseline"
+                                      ? "Building Patient Usage Baseline"
+                                      : alert.title}
+                                  </p>
+
+                                  <p className="mt-2 text-sm leading-6 text-slate-300">
+                                    {alert.message
+                                      .replace(
+                                        "Your previous",
+                                        "The patient's previous"
+                                      )
+                                      .replace(
+                                        /^1 activations were/,
+                                        "1 activation was"
+                                      )}
+                                  </p>
+
+                                </div>
+
+                              </div>
+
+                            </div>
+
+                          )
+                        )
+
+                      )}
+
+                    </div>
+
+                  </div>
+
+                  {/* AUTOMATIC SUMMARY */}
+
+                  <div className="mt-6 rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-5">
+
+                    <div className="flex items-center gap-3">
+
+                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500/10 text-xl text-cyan-400">
+                        ✦
+                      </div>
+
+                      <div>
+
+                        <h3 className="font-semibold text-cyan-300">
+                          Patient Activity Summary
+                        </h3>
+
+                        <p className="text-xs text-slate-400">
+                          Based on recorded activity
+                        </p>
+
+                      </div>
+
+                    </div>
+
+                    <div className="mt-5 space-y-4">
+
+                      {smartAnalysis.insights.map(
+                        (insight, index) => (
+
+                          <div
+                            key={index}
+                            className="flex items-start gap-3"
+                          >
+
+                            <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-cyan-400" />
+
+                            <p className="text-sm leading-6 text-slate-300">
+                              {insight
+                                .replace(
+                                  /^1 night-time activations/,
+                                  "1 night-time activation"
+                                )
+                                .replace(
+                                  /^1 activations/,
+                                  "1 activation"
+                                )}
+                            </p>
+
+                          </div>
+
+                        )
+                      )}
+
+                    </div>
+
+                  </div>
+
+                  <p className="mt-5 text-xs leading-5 text-slate-400">
+                    Analysis includes today and uses
+                    Malaysia time. Records without valid
+                    timestamps are excluded from time-based
+                    analysis. Detection rules are experimental
+                    and require professional interpretation.
+                  </p>
+
+                </section>
+
+                {/* USAGE HISTORY */}
+
+                <section className="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-6">
+
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+
+                    <div>
+
+                      <p className="text-sm text-slate-400">
                         Patient Activity
                       </p>
 
                       <h2 className="mt-1 text-xl font-semibold">
                         Inhaler Usage History
                       </h2>
+
+                      <p className="mt-2 text-xs text-slate-400">
+                        Up to 100 recent records
+                      </p>
+
                     </div>
 
                     <button
-                      onClick={loadPatient}
+                      onClick={() =>
+                        setRefreshKey((value) => value + 1)
+                      }
                       className="rounded-xl border border-slate-700 px-4 py-2 text-sm text-slate-300 transition hover:border-cyan-500 hover:text-cyan-400"
                     >
                       Refresh
                     </button>
+
                   </div>
 
                   <div className="mt-6 overflow-x-auto">
+
                     <table className="w-full min-w-[750px] text-left">
+
                       <thead>
-                        <tr className="border-b border-slate-800 text-sm text-slate-500">
+
+                        <tr className="border-b border-slate-800 text-sm text-slate-400">
+
                           <th className="pb-4 font-medium">
                             Date
                           </th>
@@ -643,80 +1531,109 @@ export default function PatientDetailPage() {
                           <th className="pb-4 font-medium">
                             Remaining
                           </th>
+
                         </tr>
+
                       </thead>
 
                       <tbody className="text-sm">
+
                         {usage.length === 0 ? (
+
                           <tr>
+
                             <td
                               colSpan={5}
-                              className="py-10 text-center text-slate-500"
+                              className="py-10 text-center text-slate-400"
                             >
-                              No inhaler usage records
-                              available.
+                              No inhaler usage records available.
                             </td>
+
                           </tr>
+
                         ) : (
+
                           usage.map((item) => (
+
                             <tr
                               key={item.id}
                               className="border-b border-slate-800/70"
                             >
+
                               <td className="py-4 text-slate-300">
-                                {formatDate(
-                                  item.used_at
-                                )}
+                                {formatDate(item.used_at)}
                               </td>
 
                               <td className="py-4 text-white">
-                                {formatTime(
-                                  item.used_at
-                                )}
+                                {formatTime(item.used_at)}
                               </td>
 
                               <td className="py-4 text-slate-300">
-                                {item.sensor_value ??
-                                  "-"}
+                                {item.sensor_value ?? "-"}
                               </td>
 
                               <td className="py-4">
+
                                 <span className="rounded-full bg-cyan-500/10 px-3 py-1 text-xs font-medium text-cyan-400">
+
                                   {item.activation_detected
-                                    ? "Inhaler Used"
+                                    ? "Activation"
                                     : "Sensor Reading"}
+
                                 </span>
+
                               </td>
 
                               <td className="py-4 text-slate-300">
-                                {item.remaining_doses ??
-                                  "-"}
+                                {item.remaining_doses ?? "-"}
                               </td>
+
                             </tr>
+
                           ))
+
                         )}
+
                       </tbody>
+
                     </table>
+
                   </div>
+
                 </section>
 
                 {/* DISCLAIMER */}
+
                 <section className="mt-6 rounded-2xl border border-amber-500/20 bg-amber-500/5 px-5 py-4">
+
                   <p className="text-sm leading-6 text-amber-200">
-                    SIMS-Cloud provides inhaler usage
-                    monitoring information to support
-                    healthcare review. Usage indicators are
-                    not medical diagnoses.
+                    SIMS-Cloud provides device activity
+                    monitoring to support healthcare review.
+                    Recorded activations do not confirm actual
+                    inhalation. Automated indicators are not
+                    medical diagnoses or treatment recommendations.
                   </p>
+
                 </section>
+
               </>
+
             )}
+
           </>
+
         )}
+
       </div>
+
     </main>
+
   );
 }
+
+// ==========================================
+// SUMMARY CARD
+// ==========================================
 
 function SummaryCard({
   title,
@@ -727,106 +1644,156 @@ function SummaryCard({
   value: string;
   subtitle: string;
 }) {
+
   return (
+
     <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-      <p className="text-sm text-slate-500">
+
+      <p className="text-sm text-slate-400">
         {title}
       </p>
 
-      <p className="mt-3 text-3xl font-bold text-white">
+      <p className="mt-3 break-words text-2xl font-bold text-cyan-400">
         {value}
       </p>
 
-      <p className="mt-2 text-xs text-slate-500">
+      <p className="mt-2 text-xs text-slate-400">
         {subtitle}
       </p>
+
     </div>
+
   );
 }
+
+// ==========================================
+// INFORMATION ROW
+// ==========================================
 
 function InfoRow({
   label,
   value,
-  valueClassName = "text-white",
 }: {
   label: string;
   value: string;
-  valueClassName?: string;
 }) {
+
   return (
-    <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+
+    <div className="flex items-center justify-between gap-5 border-b border-slate-800 pb-4">
+
       <span className="text-sm text-slate-400">
         {label}
       </span>
 
-      <span className={`text-sm font-medium ${valueClassName}`}>
+      <span className="text-right text-sm font-medium text-white">
         {value}
       </span>
+
     </div>
+
   );
 }
 
+// ==========================================
+// WEEKLY USAGE BAR
+// ==========================================
+
 function UsageBar({
   day,
+  date,
   value,
   max,
 }: {
   day: string;
+  date: string;
   value: number;
   max: number;
 }) {
+
   const height =
     value === 0
-      ? 4
+      ? 0
       : Math.max(
-          12,
+          3,
           Math.round((value / max) * 100)
         );
 
   return (
-    <div className="flex flex-1 flex-col items-center justify-end">
+
+    <div className="flex min-w-0 flex-1 flex-col items-center justify-end">
+
       <span className="mb-2 text-xs font-semibold text-cyan-400">
         {value}
       </span>
 
-      <div className="flex h-40 w-full items-end justify-center">
+      <div className="flex h-40 w-full items-end justify-center border-b border-slate-700">
+
         <div
-          className="w-full max-w-10 rounded-t-lg bg-cyan-500"
+          className="w-full max-w-10 rounded-t-lg bg-cyan-500 transition-all duration-500"
           style={{
             height: `${height}%`,
           }}
         />
+
       </div>
 
-      <span className="mt-3 text-xs text-slate-500">
+      <span className="mt-3 text-xs font-medium text-slate-400">
         {day}
       </span>
+
+      <span className="mt-1 hidden text-[10px] text-slate-500 sm:block">
+        {date}
+      </span>
+
     </div>
+
   );
 }
 
-function formatTime(dateString: string) {
+// ==========================================
+// MALAYSIA DATE AND TIME
+// ==========================================
+
+function formatTime(dateString: string | null) {
+
+  if (!dateString || Number.isNaN(Date.parse(dateString))) {
+    return "Unknown";
+  }
+
   return new Date(dateString).toLocaleTimeString(
     "en-MY",
     {
       hour: "2-digit",
       minute: "2-digit",
+      timeZone: "Asia/Kuala_Lumpur",
     }
   );
 }
 
-function formatDate(dateString: string) {
+function formatDate(dateString: string | null) {
+
+  if (!dateString || Number.isNaN(Date.parse(dateString))) {
+    return "Unknown";
+  }
+
   return new Date(dateString).toLocaleDateString(
     "en-MY",
     {
       day: "2-digit",
       month: "short",
       year: "numeric",
+      timeZone: "Asia/Kuala_Lumpur",
     }
   );
 }
 
-function formatDateTime(dateString: string) {
+function formatDateTime(dateString: string | null) {
+
+  if (!dateString || Number.isNaN(Date.parse(dateString))) {
+    return "Unknown";
+  }
+
   return new Date(dateString).toLocaleString(
     "en-MY",
     {
@@ -835,6 +1802,7 @@ function formatDateTime(dateString: string) {
       year: "numeric",
       hour: "2-digit",
       minute: "2-digit",
+      timeZone: "Asia/Kuala_Lumpur",
     }
   );
 }
