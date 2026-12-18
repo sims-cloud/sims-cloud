@@ -139,20 +139,106 @@ export function analyzeInhalerUsage(
       "No night-time activations recorded in the last 7 days."
     );
   }
+// ==========================================
+// UNUSUAL USAGE DETECTION
+// ==========================================
 
+const patternAlerts: {
+  title: string;
+  message: string;
+  type: "info" | "attention";
+}[] = [];
+
+const todayCount = dailyCounts[0];
+
+const previousDays = dailyCounts.slice(1, 8);
+
+const previousDailyAverage =
+  previousDays.reduce((sum, count) => sum + count, 0) / 7;
+
+const activeBaselineDays =
+  previousDays.filter((count) => count > 0).length;
+
+// ==========================================
+// WEEKLY INCREASE DETECTION
+// ==========================================
+
+if (
+  previous7Days > 0 &&
+  last7Days >= previous7Days * 1.5
+) {
+  patternAlerts.push({
+    title: "Increased Weekly Activity",
+    message:
+      `Recorded activations increased from ` +
+      `${previous7Days} to ${last7Days} ` +
+      `compared with the previous 7 days.`,
+    type: "attention",
+  });
+}
+
+// ==========================================
+// NIGHT-TIME ACTIVITY
+// ==========================================
+
+if (nightUsage > 0) {
+  patternAlerts.push({
+    title: "Night-time Activity Detected",
+    message:
+      `${nightUsage} activations were recorded ` +
+      `between 10 PM and 6 AM in the last 7 days.`,
+    type: "info",
+  });
+}
+
+// ==========================================
+// DAILY SPIKE DETECTION
+// ==========================================
+
+if (
+  activeBaselineDays >= 3 &&
+  todayCount >= previousDailyAverage * 2 &&
+  todayCount > Math.max(...previousDays)
+) {
+  patternAlerts.push({
+    title: "Higher Activity Today",
+    message:
+      `${todayCount} activations recorded today. ` +
+      `Your previous 7-day average was ` +
+      `${previousDailyAverage.toFixed(2)} per day.`,
+    type: "attention",
+  });
+}
+
+// ==========================================
+// INSUFFICIENT BASELINE
+// ==========================================
+
+if (previous7Days === 0 || activeBaselineDays < 3) {
+  patternAlerts.push({
+    title: "Building Your Usage Baseline",
+    message:
+      "More recorded activity is needed for " +
+      "some pattern comparisons.",
+    type: "info",
+  });
+}
   // ==========================================
   // RETURN ANALYSIS
   // ==========================================
 
   return {
-    last7Days,
-    previous7Days,
-    last30Days,
-    dailyAverage,
-    nightUsage,
-    percentageChange,
-    trend,
-    insights,
-    dailyCounts,
-  };
+  last7Days,
+  previous7Days,
+  last30Days,
+  dailyAverage,
+  nightUsage,
+  percentageChange,
+  trend,
+  insights,
+  dailyCounts,
+  patternAlerts,
+  todayCount,
+  previousDailyAverage,
+};
 }

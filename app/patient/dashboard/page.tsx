@@ -171,9 +171,7 @@ useEffect(() => {
 
 }, [profile?.id, device?.id, usage, analysisDay]);
 
-// ==========================================
 // CALCULATE SMART INSIGHTS
-// ==========================================
 
 const smartAnalysis = useMemo(() => {
   return analyzeInhalerUsage(analysisData);
@@ -1101,6 +1099,92 @@ const batteryStatus =
       </div>
 
       {/* AUTOMATIC SUMMARY */}
+      {/* USAGE PATTERN DETECTION */}
+<div className="mt-6">
+
+  <div className="flex items-center justify-between gap-3">
+
+    <h3 className="text-lg font-semibold text-white">
+      Usage Pattern Detection
+    </h3>
+
+    <span className="rounded-full bg-cyan-500/10 px-3 py-1 text-xs font-medium text-cyan-400">
+      Automated Analysis
+    </span>
+
+  </div>
+
+  <div className="mt-4 space-y-3">
+
+    {smartAnalysis.patternAlerts.length === 0 ? (
+
+      <div className="rounded-xl border border-slate-700 bg-slate-950/50 p-5">
+
+        <p className="font-semibold text-slate-300">
+          No Pattern Changes Flagged
+        </p>
+
+        <p className="mt-2 text-sm text-slate-400">
+          No changes matched the current detection rules.
+        </p>
+
+      </div>
+
+    ) : (
+
+      smartAnalysis.patternAlerts.map((alert) => (
+
+        <div
+          key={alert.title}
+          className={`rounded-xl border p-5 ${
+            alert.type === "attention"
+              ? "border-amber-500/30 bg-amber-500/5"
+              : "border-blue-500/30 bg-blue-500/5"
+          }`}
+        >
+
+          <div className="flex items-start gap-4">
+
+            <div
+              aria-hidden="true"
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-xl font-bold ${
+                alert.type === "attention"
+                  ? "bg-amber-500/10 text-amber-400"
+                  : "bg-blue-500/10 text-blue-400"
+              }`}
+            >
+              {alert.type === "attention" ? "!" : "i"}
+            </div>
+
+            <div>
+
+              <p
+                className={`font-semibold ${
+                  alert.type === "attention"
+                    ? "text-amber-300"
+                    : "text-blue-300"
+                }`}
+              >
+                {alert.title}
+              </p>
+
+              <p className="mt-2 text-sm leading-6 text-slate-400">
+                {alert.message}
+              </p>
+
+            </div>
+
+          </div>
+
+        </div>
+
+      ))
+
+    )}
+
+  </div>
+
+</div>
       <div className="mt-6 rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-5">
 
         <div className="flex items-center gap-3">
