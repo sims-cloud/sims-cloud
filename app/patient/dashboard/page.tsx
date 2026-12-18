@@ -19,6 +19,8 @@ type Device = {
   remaining_doses: number;
   status: string;
   last_sync: string | null;
+  battery_percentage: number | null;
+  battery_updated_at: string | null;
 };
 
 type Usage = {
@@ -205,8 +207,8 @@ export default function PatientDashboard() {
         await supabase
           .from("devices")
           .select(
-            "id, device_code, device_name, total_doses, remaining_doses, status, last_sync"
-          )
+  "id, device_code, device_name, total_doses, remaining_doses, status, last_sync, battery_percentage, battery_updated_at"
+)
           .eq("patient_id", user.id)
           .limit(1)
           .maybeSingle();
@@ -367,6 +369,46 @@ export default function PatientDashboard() {
   // DEVICE CONNECTION STATUS
   // ==========================================
   const DEVICE_OFFLINE_AFTER = 8 * 1000;
+  // ==========================================
+// BATTERY MONITORING
+// ==========================================
+
+const batteryPercentage =
+  device?.battery_percentage ?? null;
+
+const batteryAvailable =
+  batteryPercentage !== null;
+
+const lowBattery =
+  batteryPercentage !== null &&
+  batteryPercentage < 20;
+
+const batteryColor =
+  batteryPercentage === null
+    ? "bg-slate-500"
+    : batteryPercentage < 20
+    ? "bg-red-500"
+    : batteryPercentage <= 50
+    ? "bg-yellow-400"
+    : "bg-emerald-400";
+
+const batteryTextColor =
+  batteryPercentage === null
+    ? "text-slate-400"
+    : batteryPercentage < 20
+    ? "text-red-400"
+    : batteryPercentage <= 50
+    ? "text-yellow-400"
+    : "text-emerald-400";
+
+const batteryStatus =
+  batteryPercentage === null
+    ? "Not Available"
+    : batteryPercentage < 20
+    ? "Low Battery"
+    : batteryPercentage <= 50
+    ? "Medium"
+    : "Good";
 
   const isDeviceOnline = useMemo(() => {
     if (!device?.last_sync) {
@@ -492,6 +534,43 @@ export default function PatientDashboard() {
             </section>
 
             {/* LOW DOSE ALERT */}
+            {/* LOW BATTERY ALERT */}
+{lowBattery && (
+  <section
+    role="alert"
+    className="mt-6 rounded-2xl border border-red-500/30 bg-red-500/10 p-5"
+  >
+    <div className="flex items-start gap-4">
+
+      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-red-500/10 text-2xl">
+        🪫
+      </div>
+
+      <div>
+        <h3 className="font-semibold text-red-400">
+          Low Battery Alert
+        </h3>
+
+        <p className="mt-1 text-sm leading-6 text-slate-300">
+          The last recorded battery level was{" "}
+          <strong className="text-red-400">
+            {batteryPercentage}%
+          </strong>.
+          Please recharge your smart inhaler
+          monitoring device.
+        </p>
+
+        <p className="mt-2 text-xs text-slate-400">
+          Last updated:{" "}
+          {device.battery_updated_at
+            ? formatDateTime(device.battery_updated_at)
+            : "Unknown"}
+        </p>
+
+      </div>
+    </div>
+  </section>
+)}
             {lowDose && (
               <section className="mt-6 rounded-2xl border border-amber-500/20 bg-amber-500/5 p-5">
                 <div className="flex items-start gap-4">
@@ -569,6 +648,189 @@ export default function PatientDashboard() {
                 </div>
 
                 {/* DOSE LEVEL */}
+                {/* BATTERY MONITORING */}
+<div className="mt-6 rounded-xl border border-slate-700 bg-slate-950/50 p-4">
+
+  <div className="flex items-center justify-between">
+
+    <div className="flex items-center gap-2">
+
+      <svg
+        width="26"
+        height="16"
+        viewBox="0 0 28 16"
+        fill="none"
+        className={batteryTextColor}
+        aria-hidden="true"
+      >
+        <rect
+          x="1"
+          y="1"
+          width="23"
+          height="14"
+          rx="3"
+          stroke="currentColor"
+          strokeWidth="1.5"
+        />
+
+        <rect
+          x="25"
+          y="5"
+          width="3"
+          height="6"
+          rx="1"
+          fill="currentColor"
+        />
+
+        <rect
+          x="3"
+          y="3"
+          width={(batteryPercentage ?? 0) * 0.19}
+          height="10"
+          rx="1"
+          fill="currentColor"
+        />
+      </svg>
+
+      <span className="text-sm font-medium text-slate-300">
+        Battery Level
+      </span>
+
+    </div>
+
+    <span
+      className={`text-lg font-bold ${batteryTextColor}`}
+    >
+      {batteryAvailable
+        ? `${batteryPercentage}%`
+        : "--"}
+    </span>
+
+  </div>
+
+  {/* BATTERY PROGRESS BAR */}
+  {batteryAvailable && (
+    <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-slate-800">
+
+      <div
+        className={`h-full rounded-full transition-all duration-700 ${batteryColor}`}
+        style={{
+          width: `${batteryPercentage}%`,
+        }}
+      />
+
+    </div>
+  )}
+
+  <div className="mt-3 flex items-center justify-between">
+
+    <span
+      className={`text-xs font-semibold ${batteryTextColor}`}
+    >
+      {batteryStatus}
+    </span>
+
+  </div>
+
+  <p className="mt-2 text-xs text-slate-400">
+    Last updated:{" "}
+    {device.battery_updated_at
+      ? formatDateTime(device.battery_updated_at)
+      : "No battery reading"}
+  </p>
+
+</div>{/* BATTERY MONITORING */}
+<div className="mt-6 rounded-xl border border-slate-700 bg-slate-950/50 p-4">
+
+  <div className="flex items-center justify-between">
+
+    <div className="flex items-center gap-2">
+
+      <svg
+        width="26"
+        height="16"
+        viewBox="0 0 28 16"
+        fill="none"
+        className={batteryTextColor}
+        aria-hidden="true"
+      >
+        <rect
+          x="1"
+          y="1"
+          width="23"
+          height="14"
+          rx="3"
+          stroke="currentColor"
+          strokeWidth="1.5"
+        />
+
+        <rect
+          x="25"
+          y="5"
+          width="3"
+          height="6"
+          rx="1"
+          fill="currentColor"
+        />
+
+        <rect
+          x="3"
+          y="3"
+          width={(batteryPercentage ?? 0) * 0.19}
+          height="10"
+          rx="1"
+          fill="currentColor"
+        />
+      </svg>
+
+      <span className="text-sm font-medium text-slate-300">
+        Battery Level
+      </span>
+
+    </div>
+
+    <span
+      className={`text-lg font-bold ${batteryTextColor}`}
+    >
+      {batteryAvailable
+        ? `${batteryPercentage}%`
+        : "--"}
+    </span>
+
+  </div>
+
+  {/* BATTERY PROGRESS BAR */}
+  {batteryAvailable && (
+    <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-slate-800">
+
+      <div
+        className={`h-full rounded-full transition-all duration-700 ${batteryColor}`}
+        style={{
+          width: `${batteryPercentage}%`,
+        }}
+      />
+
+    </div>
+  )}
+
+  <div className="mt-3 flex items-center justify-between">
+
+    <span
+      className={`text-xs font-semibold ${batteryTextColor}`}
+    >
+      {batteryStatus}
+    </span>
+
+  </div>
+
+  <p className="mt-2 text-xs text-slate-400">
+    Last updated:{" "}
+    {device.battery_updated_at
+      ? formatDateTime(device.battery_updated_at)
+      : "No battery reading"}
+  </p>
+
+</div>
                 <div className="mt-6">
                   <div className="flex items-center justify-between text-sm">
                     <span className="text-slate-400">

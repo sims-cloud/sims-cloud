@@ -65,13 +65,51 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { error: updateError } = await supabase
-      .from("devices")
-      .update({
-        status: "online",
-        last_sync: new Date().toISOString(),
-      })
-      .eq("id", device.id);
+    // ==========================================
+// BATTERY MONITORING
+// ==========================================
+
+const battery = body.battery_percentage;
+
+const now = new Date().toISOString();
+
+const updateData: {
+  status: string;
+  last_sync: string;
+  battery_percentage?: number;
+  battery_updated_at?: string;
+} = {
+  status: "online",
+  last_sync: now,
+};
+
+// Validate battery percentage
+if (battery !== undefined && battery !== null) {
+
+  if (
+    typeof battery !== "number" ||
+    !Number.isInteger(battery) ||
+    battery < 0 ||
+    battery > 100
+  ) {
+    return NextResponse.json(
+      {
+        success: false,
+        message: "Invalid battery percentage",
+      },
+      { status: 400 }
+    );
+  }
+
+  updateData.battery_percentage = battery;
+  updateData.battery_updated_at = now;
+}
+
+// Update device and battery
+const { error: updateError } = await supabase
+  .from("devices")
+  .update(updateData)
+  .eq("id", device.id);
 
     if (updateError) {
       console.error(
