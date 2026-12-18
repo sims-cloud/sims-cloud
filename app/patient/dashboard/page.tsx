@@ -4,6 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import PatientNav from "@/app/components/PatientNav";
+import {
+  analyzeInhalerUsage
+} from "@/lib/inhalerAnalysis";
 
 type Profile = {
   id: string;
@@ -31,6 +34,66 @@ type Usage = {
 };
 
 export default function PatientDashboard() {
+  // ==========================================
+// LOAD 30 DAYS FOR SMART ANALYSIS
+// ==========================================
+
+async function loadAnalysisData(
+  patientId: string,
+  deviceId: string
+): Promise<Usage[]> {
+
+  const now = Date.now();
+  const offset = 8 * 60 * 60 * 1000;
+  const day = 86400000;
+
+  const startTime =
+    Math.floor((now + offset) / day) * day
+    - offset
+    - 29 * day;
+
+  const records: Usage[] = [];
+  const pageSize = 500;
+
+  let lastId: number | null = null;
+
+  while (true) {
+
+    let query = supabase
+      .from("inhaler_usage")
+      .select(
+        "id, activation_detected, remaining_doses, used_at"
+      )
+      .eq("patient_id", patientId)
+      .eq("device_id", deviceId)
+      .eq("activation_detected", true)
+      .gte("used_at", new Date(startTime).toISOString())
+      .lte("used_at", new Date(now).toISOString())
+      .order("id", { ascending: true })
+      .limit(pageSize);
+
+    if (lastId !== null) {
+      query = query.gt("id", lastId);
+    }
+
+    const { data, error } = await query;
+
+    if (error) {
+      console.error("Analysis data error:", error);
+      throw error;
+    }
+
+    if (!data || data.length === 0) {
+      break;
+    }
+
+    records.push(...data);
+
+    lastId = data[data.length - 1].id;
+  }
+
+  return records;
+}
   const router = useRouter();
 
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -39,6 +102,82 @@ export default function PatientDashboard() {
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
   const [currentTime, setCurrentTime] = useState(Date.now());
+  // ==========================================
+// SMART ANALYSIS STATE
+// ==========================================
+
+const [analysisData, setAnalysisData] =
+  useState<Usage[]>([]);
+
+const [analysisLoading, setAnalysisLoading] =
+  useState(true);
+
+const [analysisError, setAnalysisError] =
+  useState(false);
+
+const analysisDay = Math.floor(
+  (currentTime + 8 * 60 * 60 * 1000) / 86400000
+);
+
+// ==========================================
+// AUTOMATIC SMART ANALYSIS
+// ==========================================
+
+useEffect(() => {
+  const patientId = profile?.id;
+  const deviceId = device?.id;
+
+  if (!patientId || !deviceId) return;
+
+  let active = true;
+
+  async function refreshAnalysis(
+    patient: string,
+    inhaler: string
+  ) {
+    try {
+      setAnalysisLoading(true);
+      setAnalysisError(false);
+
+      const data = await loadAnalysisData(
+        patient,
+        inhaler
+      );
+
+      if (active) {
+        setAnalysisData(data);
+      }
+
+    } catch (error) {
+      console.error("Smart Analysis error:", error);
+
+      if (active) {
+        setAnalysisError(true);
+        setAnalysisData([]);
+      }
+
+    } finally {
+      if (active) {
+        setAnalysisLoading(false);
+      }
+    }
+  }
+
+  refreshAnalysis(patientId, deviceId);
+
+  return () => {
+    active = false;
+  };
+
+}, [profile?.id, device?.id, usage, analysisDay]);
+
+// ==========================================
+// CALCULATE SMART INSIGHTS
+// ==========================================
+
+const smartAnalysis = useMemo(() => {
+  return analyzeInhalerUsage(analysisData);
+}, [analysisData]);
 
   // ==================================================
   // INITIAL LOAD + SUPABASE REALTIME
@@ -825,7 +964,198 @@ const batteryStatus =
               </div>
             </section>
 
-            {/* QUICK OVERVIEW */}
+            {/* QUICK OVERVIEW */}{/* SMART INSIGHTS */}
+<section className="mt-8 rounded-2xl border border-cyan-500/20 bg-slate-900 p-6">
+
+  <div className="flex flex-wrap items-center justify-between gap-4">
+
+    <div>
+      <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-400">
+        SIMS-CLOUD ANALYTICS
+      </p>
+
+      <h2 className="mt-2 text-2xl font-bold text-white">
+        Smart Insights
+      </h2>
+
+      <p className="mt-2 text-sm text-slate-400">
+        Automated analysis of your recorded inhaler activity.
+      </p>
+    </div>
+
+    <span className="rounded-full border border-cyan-500/20 bg-cyan-500/10 px-4 py-2 text-xs font-semibold text-cyan-400">
+      Pattern Analysis
+    </span>
+
+  </div>
+
+  {analysisLoading ? (
+
+    <p className="mt-6 text-sm text-slate-400">
+      Analysing usage patterns...
+    </p>
+
+  ) : analysisError ? (
+
+    <p className="mt-6 text-sm text-red-400">
+      Unable to load smart insights.
+    </p>
+
+  ) : (
+
+    <>
+      {/* ANALYSIS CARDS */}
+      <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+
+        {/* WEEKLY TREND */}
+        <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-5">
+
+          <p className="text-sm text-slate-400">
+            Weekly Trend
+          </p>
+
+          <p className="mt-3 text-2xl font-bold text-cyan-400">
+            {smartAnalysis.percentageChange === null
+              ? "--"
+              : `${
+                  smartAnalysis.percentageChange > 0
+                    ? "+"
+                    : ""
+                }${smartAnalysis.percentageChange}%`}
+          </p>
+
+          <p className="mt-2 text-xs text-slate-400">
+            {smartAnalysis.trend}
+          </p>
+
+          <p className="mt-2 text-xs text-slate-500">
+            {smartAnalysis.last7Days} vs{" "}
+            {smartAnalysis.previous7Days} activations
+          </p>
+
+        </div>
+
+        {/* DAILY AVERAGE */}
+        <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-5">
+
+          <p className="text-sm text-slate-400">
+            Daily Average
+          </p>
+
+          <p className="mt-3 text-2xl font-bold text-cyan-400">
+            {smartAnalysis.dailyAverage.toFixed(2)}
+          </p>
+
+          <p className="mt-2 text-xs text-slate-400">
+            Activations per day
+          </p>
+
+          <p className="mt-2 text-xs text-slate-500">
+            Last 7 days
+          </p>
+
+        </div>
+
+        {/* NIGHT USAGE */}
+        <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-5">
+
+          <p className="text-sm text-slate-400">
+            Night-time Usage
+          </p>
+
+          <p className="mt-3 text-2xl font-bold text-violet-400">
+            {smartAnalysis.nightUsage}
+          </p>
+
+          <p className="mt-2 text-xs text-slate-400">
+            10:00 PM – 6:00 AM
+          </p>
+
+          <p className="mt-2 text-xs text-slate-500">
+            Last 7 days · MYT
+          </p>
+
+        </div>
+
+        {/* MONTHLY USAGE */}
+        <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-5">
+
+          <p className="text-sm text-slate-400">
+            30-Day Usage
+          </p>
+
+          <p className="mt-3 text-2xl font-bold text-cyan-400">
+            {smartAnalysis.last30Days}
+          </p>
+
+          <p className="mt-2 text-xs text-slate-400">
+            Total activations
+          </p>
+
+          <p className="mt-2 text-xs text-slate-500">
+            Last 30 days
+          </p>
+
+        </div>
+
+      </div>
+
+      {/* AUTOMATIC SUMMARY */}
+      <div className="mt-6 rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-5">
+
+        <div className="flex items-center gap-3">
+
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500/10 text-xl text-cyan-400">
+            ✦
+          </div>
+
+          <div>
+            <h3 className="font-semibold text-cyan-300">
+              Personalised Usage Summary
+            </h3>
+
+            <p className="text-xs text-slate-400">
+              Based on recorded activity
+            </p>
+          </div>
+
+        </div>
+
+        <div className="mt-5 space-y-4">
+
+          {smartAnalysis.insights.map((insight, index) => (
+
+            <div
+              key={index}
+              className="flex items-start gap-3"
+            >
+
+              <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-cyan-400" />
+
+              <p className="text-sm leading-6 text-slate-300">
+                {insight}
+              </p>
+
+            </div>
+
+          ))}
+
+        </div>
+
+      </div>
+
+      <p className="mt-4 text-xs leading-5 text-slate-500">
+        Analysis includes today and uses Malaysia time.
+        Recorded activations may not reflect actual
+        inhalations. These insights are for monitoring
+        purposes only and do not provide a medical diagnosis.
+      </p>
+
+    </>
+
+  )}
+
+</section>
             <section className="mt-8 grid gap-5 md:grid-cols-3">
               <QuickCard
                 title="Total Recorded Usage"
