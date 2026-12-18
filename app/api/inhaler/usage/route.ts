@@ -44,6 +44,34 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
 
     const deviceCode = body.device_code;
+    const timestamp = body.timestamp;
+
+let usedAt: string | null = null;
+
+if (timestamp === undefined) {
+
+  // Sokongan untuk firmware lama
+  usedAt = new Date().toISOString();
+
+} else if (timestamp !== null) {
+
+  if (
+    typeof timestamp !== "number" ||
+    !Number.isInteger(timestamp) ||
+    timestamp < 1704067200 ||
+    timestamp > Math.floor(Date.now() / 1000) + 300
+  ) {
+    return NextResponse.json(
+      {
+        success: false,
+        message: "Invalid timestamp",
+      },
+      { status: 400 }
+    );
+  }
+
+  usedAt = new Date(timestamp * 1000).toISOString();
+}
 
     if (!deviceCode) {
       return NextResponse.json(
@@ -106,7 +134,7 @@ export async function POST(request: NextRequest) {
 
           activation_detected: true,
           remaining_doses: newRemaining,
-          used_at: new Date().toISOString(),
+          used_at: usedAt,
         })
         .select()
         .single();
