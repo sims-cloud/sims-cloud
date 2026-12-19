@@ -177,15 +177,31 @@ useEffect(() => {
 // SIMULATION MODE
 // ==========================================
 
-const SIMULATION_MODE = false;
+// ==========================================
+// AI SIMULATION CONTROL
+// ==========================================
+
+const [simulationType, setSimulationType] =
+  useState<"REAL" | "NORMAL" | "ANOMALY">("REAL");
+
+const SIMULATION_MODE =
+  process.env.NODE_ENV === "development" &&
+  simulationType !== "REAL";
+
+// ==========================================
+// SMART ANALYSIS + ML SIMULATION
+// ==========================================
 
 const smartAnalysis = useMemo(() => {
+
+  // REAL SUPABASE DATA
   if (!SIMULATION_MODE) {
     return analyzeInhalerUsage(analysisData);
   }
 
+  // FIXED SIMULATION TIME
   const simulationNow = Date.parse(
-    "2026-12-19T12:00:00+08:00"
+    "2026-12-19T23:59:00+08:00"
   );
 
   const simulatedData: {
@@ -194,38 +210,68 @@ const smartAnalysis = useMemo(() => {
     activation_detected: boolean;
   }[] = [];
 
-  function addUsage(daysAgo: number, hour: number) {
+  // ADD SIMULATED ACTIVATION
+  function addUsage(
+    daysAgo: number,
+    minutes: number
+  ) {
+
     simulatedData.push({
       id: simulatedData.length + 1,
+
       used_at: new Date(
         simulationNow -
-        daysAgo * 86400000 +
-        (hour - 12) * 3600000
+        daysAgo * 86400000 -
+        (1439 - minutes) * 60000
       ).toISOString(),
+
       activation_detected: true,
     });
   }
 
-  // Normal activity for 28 days
-  for (let i = 1; i <= 28; i++) {
-    addUsage(i, 9);
+  // ==========================================
+  // TODAY'S SIMULATED ACTIVITY
+  // ==========================================
+
+  const todayTimes =
+    simulationType === "ANOMALY"
+      ? [480, 485, 490]
+      : [480, 840, 1200];
+
+  todayTimes.forEach((time) => {
+    addUsage(0, time);
+  });
+
+  // ==========================================
+  // 28 DAYS OF TRAINING HISTORY
+  // ==========================================
+
+  for (let d = 1; d <= 28; d++) {
+
+    const times =
+      d === 1
+        ? [480, 490, 1200]
+        : d % 4 === 0
+        ? [480, 840]
+        : d % 5 === 0
+        ? [480, 840, 1200, 1220]
+        : [480, 840, 1200];
+
+    times.forEach((time) => {
+      addUsage(d, time);
+    });
   }
 
-  // Unexpected increase today
-  for (let i = 0; i < 5; i++) {
-    addUsage(0, 7 + i);
-  }
-
-  // Additional night-time activity
-  addUsage(1, 23);
-  addUsage(2, 23);
-  addUsage(3, 23);
+  // ==========================================
+  // RUN STATISTICAL AND ML ANALYSIS
+  // ==========================================
 
   return analyzeInhalerUsage(
     simulatedData,
     simulationNow
   );
-}, [analysisData, SIMULATION_MODE]);
+
+}, [analysisData, SIMULATION_MODE, simulationType]);
   // ==================================================
   // INITIAL LOAD + SUPABASE REALTIME
   // ==================================================
@@ -1400,7 +1446,417 @@ const batteryStatus =
     </p>
 
   </div>
+  {/* AI SIMULATION CONTROL PANEL */}
+{process.env.NODE_ENV === "development" && (
 
+  <section className="mt-6 rounded-2xl border border-violet-500/30 bg-slate-950 p-6">
+
+    <div className="flex flex-wrap items-center justify-between gap-3">
+
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-violet-400">
+          SIMS-Cloud Laboratory
+        </p>
+
+        <h3 className="mt-2 text-xl font-bold text-white">
+          AI Simulation Control
+        </h3>
+
+        <p className="mt-2 text-sm text-slate-400">
+          Compare machine learning responses
+          across different activity patterns.
+        </p>
+      </div>
+
+      <span className="rounded-full bg-violet-500/10 px-4 py-2 text-xs font-semibold text-violet-400">
+        Development Mode
+      </span>
+
+    </div>
+
+    <div className="mt-6 grid gap-4 md:grid-cols-3">
+
+      {/* REAL DATA */}
+      <button
+        type="button"
+        onClick={() => setSimulationType("REAL")}
+        aria-pressed={simulationType === "REAL"}
+        className={`rounded-xl border p-5 text-left transition-all ${
+          simulationType === "REAL"
+            ? "border-cyan-400 bg-cyan-500/10"
+            : "border-slate-700 bg-slate-900 hover:border-cyan-400"
+        }`}
+      >
+
+        <p className="font-bold text-cyan-400">
+          ● Real Data
+        </p>
+
+        <p className="mt-2 text-sm text-slate-400">
+          Live recorded activity from Supabase.
+        </p>
+
+      </button>
+
+      {/* NORMAL SIMULATION */}
+      <button
+        type="button"
+        onClick={() => setSimulationType("NORMAL")}
+        aria-pressed={simulationType === "NORMAL"}
+        className={`rounded-xl border p-5 text-left transition-all ${
+          simulationType === "NORMAL"
+            ? "border-emerald-400 bg-emerald-500/10"
+            : "border-slate-700 bg-slate-900 hover:border-emerald-400"
+        }`}
+      >
+
+        <p className="font-bold text-emerald-400">
+          ✓ Normal Pattern
+        </p>
+
+        <p className="mt-2 text-sm text-slate-400">
+          Three simulated activations spread
+          throughout the day.
+        </p>
+
+        <p className="mt-3 text-xs text-emerald-400">
+          8:00 AM · 2:00 PM · 8:00 PM
+        </p>
+
+      </button>
+
+      {/* ANOMALY SIMULATION */}
+      <button
+        type="button"
+        onClick={() => setSimulationType("ANOMALY")}
+        aria-pressed={simulationType === "ANOMALY"}
+        className={`rounded-xl border p-5 text-left transition-all ${
+          simulationType === "ANOMALY"
+            ? "border-amber-400 bg-amber-500/10"
+            : "border-slate-700 bg-slate-900 hover:border-amber-400"
+        }`}
+      >
+
+        <p className="font-bold text-amber-400">
+          ⚠ Unusual Pattern
+        </p>
+
+        <p className="mt-2 text-sm text-slate-400">
+          Three simulated activations within
+          ten minutes.
+        </p>
+
+        <p className="mt-3 text-xs text-amber-400">
+          8:00 AM · 8:05 AM · 8:10 AM
+        </p>
+
+      </button>
+
+    </div>
+
+    {SIMULATION_MODE && (
+      <div className="mt-5 rounded-xl border border-amber-500/20 bg-amber-500/5 p-4">
+        <p className="text-sm font-semibold text-amber-400">
+          Simulation Active — {simulationType}
+        </p>
+
+        <p className="mt-2 text-xs text-slate-400">
+          Smart Insights is using simulated activity.
+          No simulated records are written to Supabase.
+        </p>
+      </div>
+    )}
+
+  </section>
+
+)}
+{/* AI PATTERN INTELLIGENCE */}
+<section className="mt-6 rounded-2xl border border-violet-500/30 bg-gradient-to-br from-violet-950/30 to-slate-950 p-6">
+
+  {/* HEADER */}
+  <div className="flex flex-wrap items-center justify-between gap-4">
+
+    <div>
+      <p className="text-xs font-semibold uppercase tracking-[0.2em] text-violet-400">
+        Machine Learning Analytics
+      </p>
+
+      <h3 className="mt-2 text-xl font-bold text-white">
+        AI Pattern Intelligence
+      </h3>
+
+      <p className="mt-2 text-sm text-slate-400">
+        Machine learning analysis of your recorded
+        inhaler activity patterns.
+      </p>
+    </div>
+
+    <span className="rounded-full border border-violet-500/20 bg-violet-500/10 px-4 py-2 text-xs font-semibold text-violet-400">
+      Isolation Forest
+    </span>
+
+  </div>
+
+  {/* ML CARDS */}
+  <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+
+    {/* ANOMALY SCORE */}
+    <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-5">
+
+      <p className="text-sm text-slate-400">
+        Anomaly Score
+      </p>
+
+      <p
+        className={`mt-3 text-3xl font-bold ${
+          smartAnalysis.mlAnalysis.status === "Unusual pattern"
+            ? "text-amber-400"
+            : "text-violet-400"
+        }`}
+      >
+        {smartAnalysis.mlAnalysis.score === null
+          ? "--"
+          : smartAnalysis.mlAnalysis.score.toFixed(3)}
+      </p>
+
+      <p className="mt-2 text-xs text-slate-500">
+        Anomaly scale 0–1
+      </p>
+
+    </div>
+
+    {/* TRAINING DATA */}
+    <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-5">
+
+      <p className="text-sm text-slate-400">
+        Training Data
+      </p>
+
+      <p className="mt-3 text-3xl font-bold text-cyan-400">
+        {smartAnalysis.mlAnalysis.n}
+      </p>
+
+      <p className="mt-2 text-xs text-slate-500">
+        Eligible historical days
+      </p>
+
+    </div>
+
+    {/* DECISION TREES */}
+    <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-5">
+
+      <p className="text-sm text-slate-400">
+        Isolation Trees
+      </p>
+
+      <p className="mt-3 text-3xl font-bold text-emerald-400">
+        128
+      </p>
+
+      <p className="mt-2 text-xs text-slate-500">
+        Configured ensemble size
+      </p>
+
+    </div>
+
+    {/* FEATURES */}
+    <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-5">
+
+      <p className="text-sm text-slate-400">
+        Behavioural Features
+      </p>
+
+      <p className="mt-3 text-3xl font-bold text-purple-400">
+        3
+      </p>
+
+      <p className="mt-2 text-xs text-slate-500">
+        Activity characteristics
+      </p>
+
+    </div>
+
+  </div>
+
+  {/* ML LEARNING PROGRESS */}
+  <div className="mt-6 rounded-xl border border-slate-800 bg-slate-900/70 p-5">
+
+    <div className="flex items-center justify-between gap-3">
+
+      <p className="font-semibold text-white">
+        ML Training Data Progress
+      </p>
+
+      <span className="font-bold text-violet-400">
+        {Math.min(
+          100,
+          Math.round(
+            (smartAnalysis.mlAnalysis.n / 14) * 100
+          )
+        )}%
+      </span>
+
+    </div>
+
+    <div
+      role="progressbar"
+      aria-label="ML training data progress"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.min(
+        100,
+        Math.round(
+          (smartAnalysis.mlAnalysis.n / 14) * 100
+        )
+      )}
+      className="mt-4 h-3 overflow-hidden rounded-full bg-slate-800"
+    >
+
+      <div
+        className="h-full rounded-full bg-gradient-to-r from-violet-500 via-purple-500 to-cyan-400 transition-all duration-700"
+        style={{
+          width: `${Math.min(
+            100,
+            (smartAnalysis.mlAnalysis.n / 14) * 100
+          )}%`,
+        }}
+      />
+
+    </div>
+
+    <p className="mt-3 text-sm text-slate-400">
+      {smartAnalysis.mlAnalysis.n >= 14
+        ? "Minimum training data quantity reached. Pattern variety is also required."
+        : `${smartAnalysis.mlAnalysis.n} of 14 required historical days available.`}
+    </p>
+
+  </div>
+
+  {/* ML DETECTION STATUS */}
+  <div
+    className={`mt-5 rounded-xl border p-5 ${
+      smartAnalysis.mlAnalysis.status === "Unusual pattern"
+        ? "border-amber-500/30 bg-amber-500/5"
+        : smartAnalysis.mlAnalysis.score === null
+        ? "border-blue-500/20 bg-blue-500/5"
+        : "border-cyan-500/20 bg-cyan-500/5"
+    }`}
+  >
+
+    <div className="flex items-start gap-4">
+
+      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-violet-500/10 text-2xl text-violet-400">
+        ✧
+      </div>
+
+      <div>
+
+        <p className="text-xs uppercase tracking-widest text-slate-400">
+          AI Detection Status
+        </p>
+
+        <h4
+          className={`mt-2 text-lg font-bold ${
+            smartAnalysis.mlAnalysis.status === "Unusual pattern"
+              ? "text-amber-400"
+              : smartAnalysis.mlAnalysis.score === null
+              ? "text-blue-400"
+              : "text-cyan-400"
+          }`}
+        >
+          {smartAnalysis.mlAnalysis.status}
+        </h4>
+
+        <p className="mt-2 text-sm leading-6 text-slate-400">
+
+          {smartAnalysis.mlAnalysis.status ===
+          "Building ML baseline"
+            ? "The model requires more historical activity to establish your individual usage patterns."
+
+            : smartAnalysis.mlAnalysis.status ===
+              "Unusual pattern"
+            ? "The machine learning model has identified an unusual combination of recorded activity characteristics."
+
+            : smartAnalysis.mlAnalysis.status ===
+              "Insufficient pattern variety"
+            ? "More varied historical activity is required to perform pattern analysis."
+
+            : smartAnalysis.mlAnalysis.status ===
+              "No activity today"
+            ? "No activations have been recorded today for analysis."
+
+            : "The model has not flagged an unusual activity pattern today."}
+
+        </p>
+
+      </div>
+
+    </div>
+
+  </div>
+
+  {/* FEATURES ANALYSED */}
+  <div className="mt-5 rounded-xl border border-slate-800 bg-slate-900/60 p-5">
+
+    <h4 className="font-semibold text-white">
+      Analysed Behavioural Features
+    </h4>
+
+    <div className="mt-4 grid gap-4 md:grid-cols-3">
+
+      <div className="rounded-xl bg-slate-950/60 p-4">
+
+        <p className="font-semibold text-cyan-400">
+          Daily Frequency
+        </p>
+
+        <p className="mt-2 text-xs leading-5 text-slate-400">
+          Number of recorded activations during
+          comparable daily time periods.
+        </p>
+
+      </div>
+
+      <div className="rounded-xl bg-slate-950/60 p-4">
+
+        <p className="font-semibold text-violet-400">
+          Night-time Activity
+        </p>
+
+        <p className="mt-2 text-xs leading-5 text-slate-400">
+          Activations recorded between
+          10 PM and 6 AM.
+        </p>
+
+      </div>
+
+      <div className="rounded-xl bg-slate-950/60 p-4">
+
+        <p className="font-semibold text-amber-400">
+          Rapid Activations
+        </p>
+
+        <p className="mt-2 text-xs leading-5 text-slate-400">
+          Consecutive activations occurring
+          within 15 minutes.
+        </p>
+
+      </div>
+
+    </div>
+
+  </div>
+
+  {/* ML DISCLAIMER */}
+  <p className="mt-5 text-xs leading-5 text-slate-500">
+    This experimental machine learning model uses
+    recorded device activity to identify unusual
+    patterns. The anomaly score does not represent
+    medical risk or predict an asthma attack.
+    Results may be affected by incomplete records.
+  </p>
+
+</section>
   {/* DISCLAIMER */}
   <p className="mt-5 text-xs leading-5 text-slate-500">
     Personalised analysis uses statistical detection

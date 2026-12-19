@@ -429,5 +429,228 @@ const personalAnalysis = {
     previousDailyAverage,
     nightCounts,
     personalAnalysis,
+    mlAnalysis: detectPatternML(usage, now),
+  };
+}
+
+// ==========================================
+// SIMS-CLOUD MACHINE LEARNING
+// ISOLATION FOREST
+// ==========================================
+
+export function detectPatternML(
+  usage: UsageRecord[],
+  now = Date.now()
+) {
+
+  // ==========================================
+  // PREPARE HISTORICAL DATA
+  // ==========================================
+
+  const days = Array.from(
+    { length: 29 },
+    (): number[] => []
+  );
+
+  const seen = new Set<number>();
+
+  const local = now + MALAYSIA_OFFSET;
+
+  for (const r of usage) {
+
+    if (
+      !r.activation_detected ||
+      !r.used_at ||
+      seen.has(r.id)
+    ) continue;
+
+    const t =
+      Date.parse(r.used_at) + MALAYSIA_OFFSET;
+
+    const age =
+      Math.floor(local / DAY) -
+      Math.floor(t / DAY);
+
+    // Compare equivalent time periods
+    if (
+      !Number.isFinite(t) ||
+      age < 0 ||
+      age > 28 ||
+      t % DAY > local % DAY
+    ) continue;
+
+    seen.add(r.id);
+
+    days[age].push((t % DAY) / 60000);
+  }
+
+  // ==========================================
+  // FEATURE EXTRACTION
+  // ==========================================
+
+  function features(times: number[]) {
+
+    times.sort((a, b) => a - b);
+
+    let close = 0;
+
+    for (let i = 1; i < times.length; i++) {
+
+      if (times[i] - times[i - 1] <= 15) {
+        close++;
+      }
+    }
+
+    return [
+      times.length,
+
+      times.filter(
+        t => t < 360 || t >= 1320
+      ).length,
+
+      close,
+    ];
+  }
+
+  // ==========================================
+  // TRAINING DATA
+  // ==========================================
+
+  const rows = days
+    .slice(1)
+    .filter(d => d.length)
+    .map(features);
+
+  const n = rows.length;
+
+  const x = features(days[0]);
+
+  const pending = (status: string) => ({
+    status,
+    n,
+    score: null,
+  });
+
+  // ==========================================
+  // CHECK DATA READINESS
+  // ==========================================
+
+  if (n < 14) {
+    return pending("Building ML baseline");
+  }
+
+  if (!x[0]) {
+    return pending("No activity today");
+  }
+
+  if (
+    new Set(
+      rows.map(r => r.join(","))
+    ).size < 3
+  ) {
+    return pending(
+      "Insufficient pattern variety"
+    );
+  }
+
+  // ==========================================
+  // REPRODUCIBLE RANDOM GENERATOR
+  // ==========================================
+
+  let seed = 42;
+
+  function random() {
+
+    seed = (
+      Math.imul(seed, 1664525) +
+      1013904223
+    ) >>> 0;
+
+    return seed / 4294967296;
+  }
+
+  // ==========================================
+  // EXPECTED PATH LENGTH
+  // ==========================================
+
+  const c = [0, 0];
+
+  for (let i = 2; i <= n; i++) {
+    c[i] = c[i - 1] + 2 / i;
+  }
+
+  // ==========================================
+  // ISOLATION TREE
+  // ==========================================
+
+  function path(
+    data: number[][],
+    depth: number
+  ): number {
+
+    const m = data.length;
+
+    if (
+      m <= 1 ||
+      depth >= Math.ceil(Math.log2(n))
+    ) {
+      return depth + c[m];
+    }
+
+    const cols = [0, 1, 2].filter(
+      j => data.some(
+        r => r[j] !== data[0][j]
+      )
+    );
+
+    if (!cols.length) {
+      return depth + c[m];
+    }
+
+    const j = cols[
+      Math.floor(random() * cols.length)
+    ];
+
+    const v = data.map(r => r[j]);
+
+    const low = Math.min(...v);
+
+    const cut =
+      low +
+      random() * (Math.max(...v) - low);
+
+    return path(
+      data.filter(
+        r => (r[j] <= cut) === (x[j] <= cut)
+      ),
+      depth + 1
+    );
+  }
+
+  // ==========================================
+  // ISOLATION FOREST - 128 TREES
+  // ==========================================
+
+  let total = 0;
+
+  for (let i = 0; i < 128; i++) {
+    total += path(rows, 0);
+  }
+
+  // ==========================================
+  // ANOMALY SCORE
+  // ==========================================
+
+  const score =
+    2 ** (-total / (128 * c[n]));
+
+  return {
+    n,
+    score,
+
+    status:
+      score >= 0.62
+        ? "Unusual pattern"
+        : "No ML flag",
   };
 }

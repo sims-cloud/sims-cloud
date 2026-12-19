@@ -45,7 +45,8 @@ type AlertType =
   | "daily_spike"
   | "night_usage"
   | "personal_anomaly"
-  | "night_pattern_change";
+  | "night_pattern_change"
+  | "ml_anomaly";
 
 type Severity =
   | "priority"
@@ -79,6 +80,12 @@ const alertCategories: {
   icon: string;
   color: string;
 }[] = [
+  {
+    type: "ml_anomaly",
+    title: "ML Anomaly",
+    icon: "✧",
+    color: "text-purple-400",
+  },
   {
     type: "personal_anomaly",
     title: "Personal Anomaly",
@@ -1046,6 +1053,37 @@ export default function DoctorAlertsPage() {
 // ==========================================
 
 const personal = analysis?.personalAnalysis;
+// ==========================================
+// MACHINE LEARNING ANOMALY DETECTION
+// ==========================================
+
+const ml = analysis?.mlAnalysis;
+
+if (
+  ml &&
+  ml.score !== null &&
+  ml.status === "Unusual pattern"
+) {
+  result.push({
+    ...base,
+
+    id: `ml-anomaly-${device.id}`,
+
+    type: "ml_anomaly",
+
+    title: "AI Usage Anomaly Detected",
+
+    description:
+      `Machine learning detected an unusual ` +
+      `activity pattern. Anomaly score: ` +
+      `${ml.score.toFixed(3)} out of 1.000. ` +
+      `Analysis based on ${ml.n} eligible ` +
+      `historical days. Review the patient's ` +
+      `recorded activity.`,
+
+    severity: "warning",
+  });
+}
 
 if (
   analysis &&
@@ -1472,7 +1510,7 @@ if (
 
               </div>
 
-              <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-3">
+              <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-2 lg:grid-cols-5 xl:grid-cols-5">
 
                 {alertCategories.map((category) => (
 
@@ -1706,7 +1744,19 @@ if (
               </p>
 
               <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+<RuleCard
+  title="ML Anomaly"
+  description="Isolation Forest detects unusual activity patterns using daily frequency, night-time activity and rapid activations. Experimental anomaly threshold of 0.620."
+/>
+<RuleCard
+  title="Personal Anomaly"
+  description="Today's recorded activity reaches or exceeds the personalised threshold calculated using Median and MAD, with at least 7 active days in the previous 28 days."
+/>
 
+<RuleCard
+  title="Night Pattern Change"
+  description="Night-time activity occurs on at least two more days than the usual weekly median calculated from the previous three weeks."
+/>
                 <RuleCard
                   title="High Usage"
                   description="Four or more activations recorded on the same device today."
