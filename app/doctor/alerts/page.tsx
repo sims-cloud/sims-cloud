@@ -44,9 +44,8 @@ type AlertType =
   | "weekly_increase"
   | "daily_spike"
   | "night_usage"
-  | "personal_anomaly"
-  | "night_pattern_change"
-  | "ml_anomaly";
+  | "anomaly_detection"
+  | "night_pattern_change";
 
 type Severity =
   | "priority"
@@ -80,17 +79,11 @@ const alertCategories: {
   icon: string;
   color: string;
 }[] = [
-  {
-    type: "ml_anomaly",
-    title: "ML Anomaly",
+ {
+    type: "anomaly_detection",
+    title: "Anomaly Detection",
     icon: "✧",
     color: "text-purple-400",
-  },
-  {
-    type: "personal_anomaly",
-    title: "Personal Anomaly",
-    icon: "◈",
-    color: "text-orange-400",
   },
   {
     type: "night_pattern_change",
@@ -1054,57 +1047,107 @@ export default function DoctorAlertsPage() {
 
 const personal = analysis?.personalAnalysis;
 // ==========================================
-// MACHINE LEARNING ANOMALY DETECTION
+// COMBINED ANOMALY DETECTION
+// STATISTICAL + MACHINE LEARNING
 // ==========================================
+
 
 const ml = analysis?.mlAnalysis;
 
-if (
-  ml &&
-  ml.score !== null &&
-  ml.status === "Unusual pattern"
-) {
-  result.push({
-    ...base,
+// Statistical anomaly detection
+const statisticalDetected =
+  personal?.baselineReady === true &&
+  personal.anomalyDetected === true;
 
-    id: `ml-anomaly-${device.id}`,
+// Machine learning anomaly detection
+const mlDetected =
+  ml?.score != null &&
+  ml.status === "Unusual pattern";
 
-    type: "ml_anomaly",
-
-    title: "AI Usage Anomaly Detected",
-
-    description:
-      `Machine learning detected an unusual ` +
-      `activity pattern. Anomaly score: ` +
-      `${ml.score.toFixed(3)} out of 1.000. ` +
-      `Analysis based on ${ml.n} eligible ` +
-      `historical days. Review the patient's ` +
-      `recorded activity.`,
-
-    severity: "warning",
-  });
-}
+// ==========================================
+// GENERATE COMBINED ALERT
+// ==========================================
 
 if (
   analysis &&
-  personal?.baselineReady &&
-  personal.anomalyDetected
+  (statisticalDetected || mlDetected)
 ) {
+
+  let anomalyTitle = "";
+  let anomalyDescription = "";
+
+  // BOTH METHODS DETECTED
+  if (
+    statisticalDetected &&
+    mlDetected &&
+    personal &&
+    ml &&
+    ml.score !== null
+  ) {
+
+    anomalyTitle =
+      "Anomaly Detection — Both Detected";
+
+    anomalyDescription =
+      `Both statistical analysis and machine learning ` +
+      `have detected unusual recorded activity. ` +
+      `${analysis.todayCount} activations recorded today. ` +
+      `Personal baseline: ${personal.personalBaseline}. ` +
+      `Adaptive threshold: ${personal.adaptiveThreshold}. ` +
+      `ML anomaly score: ${ml.score.toFixed(3)}. ` +
+      `Review the patient's recorded activity.`;
+
+  }
+
+  // MACHINE LEARNING ONLY
+  else if (
+    mlDetected &&
+    ml &&
+    ml.score !== null
+  ) {
+
+    anomalyTitle =
+      "Anomaly Detection — ML Anomaly";
+
+    anomalyDescription =
+      `Isolation Forest detected an unusual ` +
+      `activity pattern. ` +
+      `Anomaly score: ${ml.score.toFixed(3)}. ` +
+      `Analysis based on ${ml.n} eligible ` +
+      `historical days. ` +
+      `Review the patient's recorded activity.`;
+
+  }
+
+  // STATISTICAL ONLY
+  else if (
+    statisticalDetected &&
+    personal
+  ) {
+
+    anomalyTitle =
+      "Anomaly Detection — Statistical Anomaly";
+
+    anomalyDescription =
+      `${analysis.todayCount} activations recorded today. ` +
+      `Personal baseline: ${personal.personalBaseline} ` +
+      `activations per active day. ` +
+      `Adaptive threshold: ${personal.adaptiveThreshold}. ` +
+      `An unusual increase has been detected.`;
+
+  }
+
+  // CREATE ONE ALERT PER DEVICE
   result.push({
     ...base,
 
-    id: `personal-anomaly-${device.id}`,
+    id: `anomaly-${device.id}`,
 
-    type: "personal_anomaly",
+    type: "anomaly_detection",
 
-    title: "Unusual Personal Activity",
+    title: anomalyTitle,
 
-    description:
-      `${analysis.todayCount} activations recorded today. ` +
-      `The patient's personal baseline is ` +
-      `${personal.personalBaseline} activations ` +
-      `per active day, with an adaptive threshold ` +
-      `of ${personal.adaptiveThreshold}.`,
+    description: anomalyDescription,
 
     severity: "warning",
   });
@@ -1510,7 +1553,7 @@ if (
 
               </div>
 
-              <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-2 lg:grid-cols-5 xl:grid-cols-5">
+              <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3">
 
                 {alertCategories.map((category) => (
 
@@ -1745,12 +1788,8 @@ if (
 
               <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
 <RuleCard
-  title="ML Anomaly"
-  description="Isolation Forest detects unusual activity patterns using daily frequency, night-time activity and rapid activations. Experimental anomaly threshold of 0.620."
-/>
-<RuleCard
-  title="Personal Anomaly"
-  description="Today's recorded activity reaches or exceeds the personalised threshold calculated using Median and MAD, with at least 7 active days in the previous 28 days."
+  title="Anomaly Detection"
+  description="Combines personalised statistical analysis (Median and MAD) with machine learning (Isolation Forest) to detect unusual increases and changes in recorded activity patterns. An alert is generated when either or both methods detect an anomaly."
 />
 
 <RuleCard
