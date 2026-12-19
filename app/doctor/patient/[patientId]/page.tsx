@@ -1310,7 +1310,327 @@ function PatientDetails({
                   </div>
 
                   {/* PATTERN DETECTION */}
+{/* PATIENT-SPECIFIC ANOMALY ANALYSIS */}
+<section className="mt-8 rounded-2xl border border-cyan-500/20 bg-slate-950/50 p-6">
 
+  {/* HEADER */}
+  <div className="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-400">
+        Adaptive Analytics
+      </p>
+
+      <h3 className="mt-2 text-xl font-semibold text-white">
+        Patient-Specific Anomaly Analysis
+      </h3>
+
+      <p className="mt-2 text-sm text-slate-400">
+        Personalised statistical analysis based on
+        the patient's recorded inhaler activity.
+      </p>
+    </div>
+
+    <span className="rounded-full bg-violet-500/10 px-4 py-2 text-xs font-semibold text-violet-400">
+      Anomaly Detection
+    </span>
+  </div>
+
+  {/* ANALYSIS CARDS */}
+  <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+
+    {/* PERSONAL BASELINE */}
+    <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+      <p className="text-sm text-slate-400">
+        Patient Baseline
+      </p>
+
+      <p className="mt-3 text-3xl font-bold text-cyan-400">
+        {smartAnalysis.personalAnalysis.personalBaseline ?? "--"}
+      </p>
+
+      <p className="mt-2 text-xs text-slate-500">
+        Median activations per active day
+      </p>
+    </div>
+
+    {/* ADAPTIVE THRESHOLD */}
+    <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+      <p className="text-sm text-slate-400">
+        Adaptive Threshold
+      </p>
+
+      <p className="mt-3 text-3xl font-bold text-violet-400">
+        {smartAnalysis.personalAnalysis.adaptiveThreshold ?? "--"}
+      </p>
+
+      <p className="mt-2 text-xs text-slate-500">
+        Personalised detection threshold
+      </p>
+    </div>
+
+    {/* TODAY ACTIVITY */}
+    <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+      <p className="text-sm text-slate-400">
+        Today's Activity
+      </p>
+
+      <p className="mt-3 text-3xl font-bold text-cyan-400">
+        {smartAnalysis.todayCount}
+      </p>
+
+      <p className="mt-2 text-xs text-slate-500">
+        Recorded activations today
+      </p>
+    </div>
+
+    {/* ACTIVE DAYS */}
+    <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
+      <p className="text-sm text-slate-400">
+        Active Days
+      </p>
+
+      <p className="mt-3 text-3xl font-bold text-emerald-400">
+        {smartAnalysis.personalAnalysis.activeDays}
+      </p>
+
+      <p className="mt-2 text-xs text-slate-500">
+        Previous 28 days
+      </p>
+    </div>
+
+  </div>
+
+  {/* BASELINE PROGRESS */}
+  <div className="mt-6 rounded-xl border border-slate-800 bg-slate-900 p-5">
+
+    <div className="flex items-center justify-between gap-3">
+      <p className="font-semibold text-white">
+        Patient Baseline Progress
+      </p>
+
+      <span className="font-bold text-cyan-400">
+        {smartAnalysis.personalAnalysis.baselineProgress}%
+      </span>
+    </div>
+
+    <div
+      role="progressbar"
+      aria-label="Patient baseline progress"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={
+        smartAnalysis.personalAnalysis.baselineProgress
+      }
+      className="mt-4 h-3 overflow-hidden rounded-full bg-slate-800"
+    >
+      <div
+        className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-violet-500 transition-all duration-700"
+        style={{
+          width: `${smartAnalysis.personalAnalysis.baselineProgress}%`,
+        }}
+      />
+    </div>
+
+    <p className="mt-3 text-sm text-slate-400">
+      {smartAnalysis.personalAnalysis.baselineReady
+        ? "Minimum activity history reached. Personalised analysis is available."
+        : `${smartAnalysis.personalAnalysis.activeDays} of 7 required active days recorded.`}
+    </p>
+
+  </div>
+
+  {/* ANOMALY DETECTION STATUS */}
+  <div
+    className={`mt-5 rounded-xl border p-5 ${
+      !smartAnalysis.personalAnalysis.baselineReady
+        ? "border-blue-500/20 bg-blue-500/5"
+        : smartAnalysis.personalAnalysis.anomalyDetected
+        ? "border-amber-500/30 bg-amber-500/5"
+        : "border-cyan-500/20 bg-cyan-500/5"
+    }`}
+  >
+
+    <div className="flex items-start gap-4">
+
+      <div
+        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-xl font-bold ${
+          !smartAnalysis.personalAnalysis.baselineReady
+            ? "bg-blue-500/10 text-blue-400"
+            : smartAnalysis.personalAnalysis.anomalyDetected
+            ? "bg-amber-500/10 text-amber-400"
+            : "bg-cyan-500/10 text-cyan-400"
+        }`}
+      >
+        {!smartAnalysis.personalAnalysis.baselineReady
+          ? "i"
+          : smartAnalysis.personalAnalysis.anomalyDetected
+          ? "!"
+          : "✓"}
+      </div>
+
+      <div>
+        <p className="text-xs uppercase tracking-widest text-slate-400">
+          Patient Activity Status
+        </p>
+
+        <h4
+          className={`mt-1 text-lg font-semibold ${
+            !smartAnalysis.personalAnalysis.baselineReady
+              ? "text-blue-400"
+              : smartAnalysis.personalAnalysis.anomalyDetected
+              ? "text-amber-400"
+              : "text-cyan-400"
+          }`}
+        >
+          {smartAnalysis.personalAnalysis.anomalyStatus}
+        </h4>
+
+        <p className="mt-2 text-sm leading-6 text-slate-400">
+          {!smartAnalysis.personalAnalysis.baselineReady
+            ? "Insufficient recorded activity to establish this patient's personal baseline."
+            : smartAnalysis.personalAnalysis.anomalyDetected
+            ? `The patient recorded ${smartAnalysis.todayCount} activations today, reaching or exceeding the personalised threshold of ${smartAnalysis.personalAnalysis.adaptiveThreshold}. Review the recorded activity and device history.`
+            : "Today's recorded activity remains below the personalised detection threshold."}
+        </p>
+      </div>
+
+    </div>
+  </div>
+
+  {/* NIGHT PATTERN ANALYSIS */}
+  <div className="mt-5 rounded-xl border border-violet-500/20 bg-violet-500/5 p-5">
+
+    <div className="flex flex-wrap items-center justify-between gap-3">
+
+      <div className="flex items-center gap-3">
+        <span className="text-2xl text-violet-400">
+          ☾
+        </span>
+
+        <h4 className="font-semibold text-violet-400">
+          Night-time Pattern Analysis
+        </h4>
+      </div>
+
+      {smartAnalysis.personalAnalysis.nightPatternChanged && (
+        <span className="rounded-full bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-400">
+          Change Detected
+        </span>
+      )}
+
+    </div>
+
+    <div className="mt-4 grid gap-4 sm:grid-cols-2">
+
+      <div>
+        <p className="text-sm text-slate-400">
+          Recent Night Activity
+        </p>
+
+        <p className="mt-1 text-2xl font-bold text-white">
+          {smartAnalysis.personalAnalysis.recentNightDays}
+          <span className="ml-2 text-sm font-normal text-slate-400">
+            days
+          </span>
+        </p>
+
+        <p className="mt-1 text-xs text-slate-500">
+          Last 7 days
+        </p>
+      </div>
+
+      <div>
+        <p className="text-sm text-slate-400">
+          Patient's Usual Weekly Pattern
+        </p>
+
+        <p className="mt-1 text-2xl font-bold text-white">
+          {smartAnalysis.personalAnalysis.usualNightDays ?? "--"}
+          <span className="ml-2 text-sm font-normal text-slate-400">
+            days
+          </span>
+        </p>
+
+        <p className="mt-1 text-xs text-slate-500">
+          Median of previous 3 weeks
+        </p>
+      </div>
+
+    </div>
+
+    <p className="mt-4 text-sm leading-6 text-slate-400">
+      {!smartAnalysis.personalAnalysis.nightBaselineReady
+        ? "Additional historical activity is required for night-time pattern comparison."
+        : smartAnalysis.personalAnalysis.nightPatternChanged
+        ? "An increase in the frequency of recorded night-time activity has been detected."
+        : "No unusual increase in night-time activity frequency detected."}
+    </p>
+
+  </div>
+
+  {/* ANALYSIS METHOD */}
+  <div className="mt-5 rounded-xl border border-slate-800 bg-slate-900 p-5">
+
+    <h4 className="font-semibold text-slate-300">
+      Analysis Method
+    </h4>
+
+    <div className="mt-4 grid gap-4 sm:grid-cols-2">
+
+      <div>
+        <p className="text-xs text-slate-500">
+          Detection Method
+        </p>
+
+        <p className="mt-1 text-sm font-medium text-cyan-400">
+          Median & MAD
+        </p>
+      </div>
+
+      <div>
+        <p className="text-xs text-slate-500">
+          Median Absolute Deviation
+        </p>
+
+        <p className="mt-1 text-sm font-medium text-cyan-400">
+          {smartAnalysis.personalAnalysis.medianDeviation ?? "--"}
+        </p>
+      </div>
+
+      <div>
+        <p className="text-xs text-slate-500">
+          Historical Window
+        </p>
+
+        <p className="mt-1 text-sm font-medium text-white">
+          Previous 28 days
+        </p>
+      </div>
+
+      <div>
+        <p className="text-xs text-slate-500">
+          Minimum Baseline Requirement
+        </p>
+
+        <p className="mt-1 text-sm font-medium text-white">
+          7 active days
+        </p>
+      </div>
+
+    </div>
+  </div>
+
+  {/* DISCLAIMER */}
+  <p className="mt-5 text-xs leading-5 text-slate-500">
+    Statistical anomaly detection is based on recorded
+    device activations. Missing records and device
+    connectivity may affect results. These experimental
+    thresholds have not been clinically validated and
+    must not be interpreted as prescribed dosage limits
+    or a medical diagnosis.
+  </p>
+
+</section>
                   <div className="mt-8">
 
                     <h3 className="text-lg font-semibold">

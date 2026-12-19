@@ -43,7 +43,9 @@ type AlertType =
   | "offline"
   | "weekly_increase"
   | "daily_spike"
-  | "night_usage";
+  | "night_usage"
+  | "personal_anomaly"
+  | "night_pattern_change";
 
 type Severity =
   | "priority"
@@ -77,6 +79,18 @@ const alertCategories: {
   icon: string;
   color: string;
 }[] = [
+  {
+    type: "personal_anomaly",
+    title: "Personal Anomaly",
+    icon: "◈",
+    color: "text-orange-400",
+  },
+  {
+    type: "night_pattern_change",
+    title: "Night Pattern Change",
+    icon: "☾",
+    color: "text-violet-400",
+  },
   {
     type: "high_usage",
     title: "High Usage",
@@ -1027,7 +1041,64 @@ export default function DoctorAlertsPage() {
           severity: "warning",
         });
       }
+// ==========================================
+// PERSONALISED ANOMALY DETECTION
+// ==========================================
 
+const personal = analysis?.personalAnalysis;
+
+if (
+  analysis &&
+  personal?.baselineReady &&
+  personal.anomalyDetected
+) {
+  result.push({
+    ...base,
+
+    id: `personal-anomaly-${device.id}`,
+
+    type: "personal_anomaly",
+
+    title: "Unusual Personal Activity",
+
+    description:
+      `${analysis.todayCount} activations recorded today. ` +
+      `The patient's personal baseline is ` +
+      `${personal.personalBaseline} activations ` +
+      `per active day, with an adaptive threshold ` +
+      `of ${personal.adaptiveThreshold}.`,
+
+    severity: "warning",
+  });
+}
+
+// ==========================================
+// NIGHT PATTERN CHANGE DETECTION
+// ==========================================
+
+if (
+  personal?.nightBaselineReady &&
+  personal.nightPatternChanged
+) {
+  result.push({
+    ...base,
+
+    id: `night-change-${device.id}`,
+
+    type: "night_pattern_change",
+
+    title: "Night-time Pattern Change",
+
+    description:
+      `Night-time activity was recorded on ` +
+      `${personal.recentNightDays} days ` +
+      `in the last 7 days, compared with ` +
+      `the patient's usual weekly median of ` +
+      `${personal.usualNightDays} days.`,
+
+    severity: "warning",
+  });
+}
       // ==========================================
       // 5. UNUSUAL DAILY ACTIVITY
       // ==========================================
@@ -1401,7 +1472,7 @@ export default function DoctorAlertsPage() {
 
               </div>
 
-              <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
+              <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-3 xl:grid-cols-3">
 
                 {alertCategories.map((category) => (
 
