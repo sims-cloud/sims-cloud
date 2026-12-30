@@ -40,8 +40,13 @@ type Usage = {
   used_at: string | null;
 };
 
+const DAY = 86400000;
+const OFFSET = 8 * 60 * 60 * 1000;
+
+const TIME_ZONE = "Asia/Kuala_Lumpur";
+
 // ==========================================
-// LOAD 30 DAYS OF ANALYSIS DATA
+// LOAD 30 DAYS OF USAGE
 // ==========================================
 
 async function loadAnalysisData(
@@ -50,13 +55,10 @@ async function loadAnalysisData(
   now: number
 ): Promise<UsageRecord[]> {
 
-  const offset = 8 * 60 * 60 * 1000;
-  const day = 86400000;
-
   const startTime =
-    Math.floor((now + offset) / day) * day
-    - offset
-    - 29 * day;
+    Math.floor((now + OFFSET) / DAY) * DAY
+    - OFFSET
+    - 29 * DAY;
 
   const records: UsageRecord[] = [];
 
@@ -70,8 +72,14 @@ async function loadAnalysisData(
       .eq("patient_id", patientId)
       .eq("device_id", deviceId)
       .eq("activation_detected", true)
-      .gte("used_at", new Date(startTime).toISOString())
-      .lte("used_at", new Date(now).toISOString())
+      .gte(
+        "used_at",
+        new Date(startTime).toISOString()
+      )
+      .lte(
+        "used_at",
+        new Date(now).toISOString()
+      )
       .order("id", { ascending: true })
       .limit(500);
 
@@ -83,15 +91,18 @@ async function loadAnalysisData(
 
     if (error) throw error;
 
-    if (!data || data.length === 0) break;
+    if (!data || data.length === 0) {
+      break;
+    }
 
-    const nextId: number = data[data.length - 1].id;
+    const nextId: number =
+      data[data.length - 1].id;
 
     if (
       !Number.isSafeInteger(nextId) ||
       (lastId !== null && nextId <= lastId)
     ) {
-      throw new Error("Invalid usage record ID");
+      throw new Error("Invalid record ID");
     }
 
     records.push(...data);
@@ -109,6 +120,7 @@ async function loadAnalysisData(
 export default function PatientDetailPage() {
 
   const params = useParams();
+
   const patientId = params.patientId as string;
 
   return (
@@ -157,6 +169,9 @@ function PatientDetails({
   const [refreshKey, setRefreshKey] =
     useState(0);
 
+  const [showAll, setShowAll] =
+    useState(false);
+
   // ==========================================
   // REALTIME CLOCK
   // ==========================================
@@ -172,12 +187,11 @@ function PatientDetails({
   }, []);
 
   const analysisDay = Math.floor(
-    (currentTime + 8 * 60 * 60 * 1000) /
-    86400000
+    (currentTime + OFFSET) / DAY
   );
 
   // ==========================================
-  // LOAD PATIENT + REALTIME
+  // LOAD PATIENT DATA
   // ==========================================
 
   useEffect(() => {
@@ -188,12 +202,19 @@ function PatientDetails({
     let busy = false;
     let queued = false;
 
-    let channel:
-      ReturnType<typeof supabase.channel> | null = null;
-
     let selectedDeviceId: string | null = null;
 
-    async function loadActivity(deviceId: string) {
+    let channel:
+      ReturnType<typeof supabase.channel>
+      | null = null;
+
+    // ========================================
+    // LOAD USAGE HISTORY
+    // ========================================
+
+    async function loadActivity(
+      deviceId: string
+    ) {
 
       if (!active) return;
 
@@ -274,7 +295,7 @@ function PatientDetails({
 
         if (active) {
           setMessage(
-            "Unable to load patient activity."
+            "Unable to load the patient's usage."
           );
         }
 
@@ -286,8 +307,13 @@ function PatientDetails({
           queued = false;
           void loadActivity(deviceId);
         }
+
       }
     }
+
+    // ========================================
+    // CHECK ACCOUNT
+    // ========================================
 
     async function setupPatient() {
 
@@ -295,10 +321,6 @@ function PatientDetails({
 
         setLoading(true);
         setMessage("");
-
-        // ==========================================
-        // CHECK LOGIN
-        // ==========================================
 
         const {
           data: { user },
@@ -310,10 +332,6 @@ function PatientDetails({
           router.replace("/login");
           return;
         }
-
-        // ==========================================
-        // VERIFY DOCTOR
-        // ==========================================
 
         const {
           data: doctorProfile,
@@ -328,7 +346,7 @@ function PatientDetails({
 
         if (doctorError || !doctorProfile) {
           setMessage(
-            "Unable to verify doctor account."
+            "Unable to verify your account."
           );
           return;
         }
@@ -344,9 +362,9 @@ function PatientDetails({
           return;
         }
 
-        // ==========================================
-        // VERIFY DOCTOR-PATIENT ASSIGNMENT
-        // ==========================================
+        // ====================================
+        // VERIFY ASSIGNED PATIENT
+        // ====================================
 
         const {
           data: assignment,
@@ -362,29 +380,22 @@ function PatientDetails({
         if (!active) return;
 
         if (assignmentError) {
-
-          console.error(
-            "Assignment error:",
-            assignmentError
-          );
-
           setMessage(
-            "Unable to verify patient assignment."
+            "Unable to verify patient access."
           );
-
           return;
         }
 
         if (!assignment) {
           setMessage(
-            "This patient is not assigned to your account."
+            "This patient is not assigned to you."
           );
           return;
         }
 
-        // ==========================================
-        // GET PATIENT PROFILE
-        // ==========================================
+        // ====================================
+        // PATIENT INFORMATION
+        // ====================================
 
         const {
           data: patientData,
@@ -407,9 +418,9 @@ function PatientDetails({
 
         setPatient(patientData);
 
-        // ==========================================
-        // GET DEVICE + BATTERY INFORMATION
-        // ==========================================
+        // ====================================
+        // DEVICE INFORMATION
+        // ====================================
 
         const {
           data: deviceData,
@@ -427,70 +438,64 @@ function PatientDetails({
         if (!active) return;
 
         if (deviceError) {
-
-          console.error(
-            "Device error:",
-            deviceError
-          );
-
           setMessage(
-            "Unable to load patient device."
+            "Unable to load the patient's device."
           );
-
           return;
         }
 
         setDevice(deviceData || null);
 
-        if (!deviceData) {
-          return;
-        }
+        if (!deviceData) return;
 
         selectedDeviceId = deviceData.id;
-
-        // ==========================================
-        // LOAD PATIENT ACTIVITY
-        // ==========================================
 
         await loadActivity(deviceData.id);
 
         if (!active) return;
 
-        // ==========================================
+        // ====================================
         // SUPABASE REALTIME
-        // ==========================================
+        // ====================================
 
         channel = supabase
           .channel(
-            `doctor-patient-detail-${patientId}`
+            `doctor-patient-${patientId}`
           )
+
           .on(
             "postgres_changes",
             {
               event: "INSERT",
               schema: "public",
               table: "inhaler_usage",
-              filter: `patient_id=eq.${patientId}`,
+              filter:
+                `patient_id=eq.${patientId}`,
             },
+
             (payload) => {
 
               if (
                 active &&
-                payload.new.device_id === deviceData.id
+                payload.new.device_id ===
+                  deviceData.id
               ) {
                 void loadActivity(deviceData.id);
               }
 
             }
           )
+
           .on(
             "postgres_changes",
             {
               event: "UPDATE",
               schema: "public",
               table: "inhaler_usage",
-              filter: `patient_id=eq.${patientId}`,
+              filter:
+                `patient_id=eq.${patientId}`,
             },
+
             () => {
 
               if (active) {
@@ -499,14 +504,17 @@ function PatientDetails({
 
             }
           )
+
           .on(
             "postgres_changes",
             {
               event: "UPDATE",
               schema: "public",
               table: "devices",
-              filter: `patient_id=eq.${patientId}`,
+              filter:
+                `patient_id=eq.${patientId}`,
             },
+
             (payload) => {
 
               const updatedDevice =
@@ -521,6 +529,7 @@ function PatientDetails({
 
             }
           )
+
           .subscribe((status) => {
 
             if (
@@ -538,7 +547,7 @@ function PatientDetails({
 
         if (active) {
           setMessage(
-            "Something went wrong while loading patient data."
+            "Unable to load patient data."
           );
         }
 
@@ -549,6 +558,7 @@ function PatientDetails({
         }
 
       }
+
     }
 
     void setupPatient();
@@ -561,7 +571,10 @@ function PatientDetails({
 
     };
 
-    window.addEventListener("focus", handleFocus);
+    window.addEventListener(
+      "focus",
+      handleFocus
+    );
 
     return () => {
 
@@ -578,10 +591,15 @@ function PatientDetails({
 
     };
 
-  }, [patientId, router, refreshKey, analysisDay]);
+  }, [
+    patientId,
+    router,
+    refreshKey,
+    analysisDay,
+  ]);
 
   // ==========================================
-  // DOCTOR SMART ANALYSIS
+  // AI USAGE ANALYSIS
   // ==========================================
 
   const smartAnalysis = useMemo(() => {
@@ -593,14 +611,17 @@ function PatientDetails({
 
   }, [analysisData, analysisTime]);
 
-  // ==========================================
-  // TODAY USAGE
-  // ==========================================
+  const todayUsage =
+    smartAnalysis.todayCount;
 
-  const todayUsage = smartAnalysis.todayCount;
+  const personal =
+    smartAnalysis.personalAnalysis;
+
+  const ai =
+    smartAnalysis.mlAnalysis;
 
   // ==========================================
-  // LAST USAGE
+  // LAST RECORDED PRESS
   // ==========================================
 
   const lastUsage = useMemo(() => {
@@ -615,7 +636,35 @@ function PatientDetails({
   }, [usage, analysisTime]);
 
   // ==========================================
-  // WEEKLY CHART
+  // WEEKLY COMPARISON
+  // ==========================================
+
+  const currentWeek =
+    smartAnalysis.last7Days;
+
+  const previousWeek =
+    smartAnalysis.previous7Days;
+
+  const difference =
+    currentWeek - previousWeek;
+
+  const weeklySummary =
+    currentWeek === 0 && previousWeek === 0
+      ? "No presses"
+      : difference === 0
+      ? "No change"
+      : difference > 0
+      ? `↑ ${difference} more ${
+          difference === 1 ? "press" : "presses"
+        }`
+      : `↓ ${Math.abs(difference)} fewer ${
+          Math.abs(difference) === 1
+            ? "press"
+            : "presses"
+        }`;
+
+  // ==========================================
+  // WEEKLY GRAPH
   // ==========================================
 
   const weeklyData = useMemo(() => {
@@ -625,23 +674,24 @@ function PatientDetails({
     for (let i = 6; i >= 0; i--) {
 
       const date = new Date(
-        analysisTime - i * 86400000
+        analysisTime - i * DAY
       );
 
       result.push({
 
         day: date.toLocaleDateString("en-MY", {
           weekday: "short",
-          timeZone: "Asia/Kuala_Lumpur",
+          timeZone: TIME_ZONE,
         }),
 
         date: date.toLocaleDateString("en-MY", {
           day: "2-digit",
           month: "short",
-          timeZone: "Asia/Kuala_Lumpur",
+          timeZone: TIME_ZONE,
         }),
 
-        count: smartAnalysis.dailyCounts[i] ?? 0,
+        count:
+          smartAnalysis.dailyCounts[i] ?? 0,
 
       });
 
@@ -657,76 +707,42 @@ function PatientDetails({
   );
 
   // ==========================================
-  // DEVICE ONLINE STATUS
+  // DEVICE STATUS
   // ==========================================
 
-  const DEVICE_OFFLINE_AFTER = 8000;
+  const lastSyncTime =
+    device?.last_sync
+      ? Date.parse(device.last_sync)
+      : NaN;
 
-  const isDeviceOnline = useMemo(() => {
+  const syncAge =
+    currentTime - lastSyncTime;
 
-    if (!device?.last_sync) return false;
-
-    const lastSyncTime =
-      new Date(device.last_sync).getTime();
-
-    if (Number.isNaN(lastSyncTime)) {
-      return false;
-    }
-
-    const age = currentTime - lastSyncTime;
-
-    return age >= -2000 &&
-      age <= DEVICE_OFFLINE_AFTER;
-
-  }, [device?.last_sync, currentTime]);
+  const isDeviceOnline =
+    Number.isFinite(syncAge) &&
+    syncAge >= -2000 &&
+    syncAge <= 8000;
 
   // ==========================================
-  // BATTERY MONITORING
+  // BATTERY
   // ==========================================
 
-  const batteryPercentage =
+  const battery =
     device?.battery_percentage ?? null;
 
   const hasBattery =
-    batteryPercentage !== null &&
-    Number.isFinite(batteryPercentage) &&
-    batteryPercentage >= 0 &&
-    batteryPercentage <= 100;
+    battery !== null &&
+    Number.isFinite(battery) &&
+    battery >= 0 &&
+    battery <= 100;
 
   const lowBattery =
     hasBattery &&
-    batteryPercentage !== null &&
-    batteryPercentage < 20;
-
-  const batteryStatus =
-    !hasBattery || batteryPercentage === null
-      ? "Not Available"
-      : batteryPercentage < 20
-      ? "Low Battery"
-      : batteryPercentage <= 50
-      ? "Medium"
-      : "Good";
-
-  const batteryTextColor =
-    !hasBattery || batteryPercentage === null
-      ? "text-slate-400"
-      : batteryPercentage < 20
-      ? "text-red-400"
-      : batteryPercentage <= 50
-      ? "text-amber-400"
-      : "text-emerald-400";
-
-  const batteryBarColor =
-    !hasBattery || batteryPercentage === null
-      ? "bg-slate-600"
-      : batteryPercentage < 20
-      ? "bg-red-500"
-      : batteryPercentage <= 50
-      ? "bg-amber-400"
-      : "bg-emerald-400";
+    battery !== null &&
+    battery < 20;
 
   // ==========================================
-  // DOSE LEVEL
+  // DOSES
   // ==========================================
 
   const dosePercentage =
@@ -735,8 +751,10 @@ function PatientDetails({
           0,
           Math.min(
             100,
-            (device.remaining_doses /
-              device.total_doses) * 100
+            Math.round(
+              (device.remaining_doses /
+                device.total_doses) * 100
+            )
           )
         )
       : 0;
@@ -746,21 +764,129 @@ function PatientDetails({
     device.remaining_doses <= 20;
 
   // ==========================================
-  // PROTOTYPE REVIEW INDICATORS
+  // PRESSES CLOSE TOGETHER
   // ==========================================
 
-  const hasPatternAlert =
-    smartAnalysis.patternAlerts.some(
-      (alert) => alert.type === "attention"
+  const closePresses = useMemo(() => {
+
+    const today = Math.floor(
+      (analysisTime + OFFSET) / DAY
+    );
+
+    const seen = new Set<number>();
+
+    const times: number[] = [];
+
+    for (const item of analysisData) {
+
+      if (
+        !item.activation_detected ||
+        !item.used_at ||
+        seen.has(item.id)
+      ) continue;
+
+      const time = Date.parse(item.used_at);
+
+      if (
+        !Number.isFinite(time) ||
+        time > analysisTime
+      ) continue;
+
+      if (
+        Math.floor((time + OFFSET) / DAY)
+        !== today
+      ) continue;
+
+      seen.add(item.id);
+
+      times.push(time);
+
+    }
+
+    times.sort((a, b) => a - b);
+
+    let count = 0;
+
+    for (let i = 1; i < times.length; i++) {
+
+      if (
+        times[i] - times[i - 1]
+        <= 15 * 60 * 1000
+      ) {
+        count++;
+      }
+
+    }
+
+    return count;
+
+  }, [analysisData, analysisTime]);
+
+  // ==========================================
+  // SIMPLE AI STATUS
+  // ==========================================
+
+  const unusualAI =
+    ai.status === "Unusual pattern";
+
+  const higherThanUsual =
+    personal.anomalyDetected;
+
+  const attentionAlerts =
+    smartAnalysis.patternAlerts.filter(
+      (alert) =>
+        alert.type === "attention" &&
+        !/night|nocturnal/i.test(
+          alert.title + " " + alert.message
+        )
     );
 
   const needsReview =
+    unusualAI ||
+    higherThanUsual ||
+    attentionAlerts.length > 0 ||
     todayUsage >= 4 ||
     lowDose ||
-    hasPatternAlert;
+    lowBattery;
+
+  const aiStatus =
+    todayUsage === 0
+      ? "No Presses Recorded Today"
+      : unusualAI
+      ? "Unusual Pattern Detected"
+      : ai.score === null
+      ? "AI is Learning"
+      : "No Unusual Pattern Detected";
+
+  const aiDescription =
+    todayUsage === 0
+      ? "No inhaler presses have been recorded today."
+      : unusualAI
+      ? "The number of presses or the time between them differs from previous records."
+      : ai.score === null
+      ? "More records are needed to understand the patient's usual pattern."
+      : "AI has not flagged an unusual pattern in today's recorded presses.";
+
+  const aiColour =
+    todayUsage === 0
+      ? "border-slate-700 bg-slate-950/50"
+      : unusualAI
+      ? "border-amber-500/30 bg-amber-500/10"
+      : ai.score === null
+      ? "border-blue-500/30 bg-blue-500/10"
+      : "border-emerald-500/30 bg-emerald-500/10";
+
+  const aiText =
+    todayUsage === 0
+      ? "text-slate-300"
+      : unusualAI
+      ? "text-amber-400"
+      : ai.score === null
+      ? "text-blue-400"
+      : "text-emerald-400";
 
   // ==========================================
-  // LOADING SCREEN
+  // LOADING
   // ==========================================
 
   if (loading) {
@@ -773,7 +899,7 @@ function PatientDetails({
           <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-slate-700 border-t-cyan-400" />
 
           <p className="mt-4 text-sm text-slate-400">
-            Loading patient data...
+            Loading patient information...
           </p>
 
         </div>
@@ -784,7 +910,7 @@ function PatientDetails({
   }
 
   // ==========================================
-  // DASHBOARD UI
+  // WEBSITE DESIGN
   // ==========================================
 
   return (
@@ -799,17 +925,26 @@ function PatientDetails({
 
           <div className="rounded-2xl border border-red-500/30 bg-red-500/10 p-6">
 
-            <p className="font-semibold text-red-400">
+            <p className="text-red-400">
               {message}
             </p>
 
             <button
               onClick={() =>
+                setRefreshKey((v) => v + 1)
+              }
+              className="mt-4 text-sm text-cyan-400"
+            >
+              Try Again
+            </button>
+
+            <button
+              onClick={() =>
                 router.push("/doctor/dashboard")
               }
-              className="mt-4 text-sm font-medium text-cyan-400"
+              className="ml-5 text-sm text-cyan-400"
             >
-              Return to Doctor Dashboard
+              Back to Dashboard
             </button>
 
           </div>
@@ -820,48 +955,52 @@ function PatientDetails({
 
             {/* PATIENT HEADER */}
 
-            <section className="flex flex-col justify-between gap-5 md:flex-row md:items-end">
+            <section className="flex flex-wrap items-center justify-between gap-5">
 
               <div>
 
-                <p className="text-sm font-semibold uppercase tracking-[0.2em] text-cyan-400">
-                  Patient Monitoring
+                <button
+                  onClick={() =>
+                    router.push("/doctor/patients")
+                  }
+                  className="mb-4 text-sm text-cyan-400"
+                >
+                  ← Back to Patients
+                </button>
+
+                <p className="text-xs font-semibold uppercase tracking-widest text-cyan-400">
+                  Patient Overview
                 </p>
 
                 <h1 className="mt-2 text-3xl font-bold md:text-4xl">
                   {patient?.full_name || "Patient"}
                 </h1>
 
-                <p className="mt-3 text-slate-400">
-                  Smart inhaler monitoring and
-                  personalised activity analysis.
-                </p>
-
               </div>
 
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-3">
 
                 {device && (
 
                   <span
-                    className={`rounded-full px-4 py-2 text-sm font-semibold ${
+                    className={`rounded-full px-4 py-2 text-xs font-semibold ${
                       needsReview
                         ? "bg-amber-500/10 text-amber-400"
                         : "bg-cyan-500/10 text-cyan-400"
                     }`}
                   >
                     {needsReview
-                      ? "Needs Review"
-                      : "No Review Flags"}
+                      ? "Needs Attention"
+                      : "No Current Alerts"}
                   </span>
 
                 )}
 
                 <button
                   onClick={() =>
-                    setRefreshKey((value) => value + 1)
+                    setRefreshKey((v) => v + 1)
                   }
-                  className="rounded-xl border border-slate-700 px-4 py-2 text-sm text-slate-300 transition hover:border-cyan-400"
+                  className="rounded-xl border border-slate-700 px-4 py-2 text-sm text-slate-300 hover:border-cyan-400"
                 >
                   Refresh
                 </button>
@@ -875,12 +1014,12 @@ function PatientDetails({
               <section className="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-8 text-center">
 
                 <h2 className="text-xl font-semibold">
-                  No smart inhaler assigned
+                  No Inhaler Connected
                 </h2>
 
                 <p className="mt-2 text-slate-400">
-                  This patient currently has no
-                  SIMS-Cloud device.
+                  No device has been linked to
+                  this patient yet.
                 </p>
 
               </section>
@@ -889,24 +1028,25 @@ function PatientDetails({
 
               <>
 
-                {/* SUMMARY CARDS */}
+                {/* OVERVIEW CARDS */}
 
-                <section className="mt-8 grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
+                <section className="mt-8 grid grid-cols-2 gap-4 xl:grid-cols-4">
 
                   <SummaryCard
-                    title="Today's Usage"
+                    title="Today's Use"
                     value={todayUsage.toString()}
-                    subtitle="recorded activations"
+                    subtitle="Recorded presses"
                   />
 
                   <SummaryCard
-                    title="Remaining Doses"
+                    title="Doses Left"
                     value={device.remaining_doses.toString()}
-                    subtitle={`of ${device.total_doses} doses`}
+                    subtitle={`Estimated out of ${device.total_doses}`}
+                    warning={lowDose}
                   />
 
                   <SummaryCard
-                    title="Last Usage"
+                    title="Last Press"
                     value={
                       lastUsage?.used_at
                         ? formatTime(lastUsage.used_at)
@@ -915,80 +1055,376 @@ function PatientDetails({
                     subtitle={
                       lastUsage?.used_at
                         ? formatDate(lastUsage.used_at)
-                        : "No dated record"
+                        : "No recent record"
                     }
                   />
 
                   <SummaryCard
-                    title="Total Usage"
-                    value={totalUsage?.toString() ?? "--"}
-                    subtitle="recorded activations"
+                    title="Device Status"
+                    value={
+                      isDeviceOnline
+                        ? "Online"
+                        : "Offline"
+                    }
+                    subtitle={device.device_code}
+                    success={isDeviceOnline}
                   />
 
                 </section>
 
-                {/* LOW BATTERY ALERT */}
+                {/* DEVICE ALERTS */}
 
                 {lowBattery && (
 
-                  <section className="mt-6 rounded-2xl border border-red-500/30 bg-red-500/5 p-5">
+                  <div className="mt-5 rounded-xl border border-red-500/30 bg-red-500/10 p-4">
 
-                    <h3 className="font-semibold text-red-400">
-                      Low Battery Alert
-                    </h3>
-
-                    <p className="mt-2 text-sm text-slate-300">
-                      The last recorded device battery
-                      level was {batteryPercentage}%.
+                    <p className="font-semibold text-red-400">
+                      Low Battery
                     </p>
 
-                    <p className="mt-2 text-xs text-slate-400">
-                      Last updated:{" "}
-                      {device.battery_updated_at
-                        ? formatDateTime(
-                            device.battery_updated_at
-                          )
-                        : "Unknown"}
+                    <p className="mt-1 text-sm text-slate-300">
+                      Last battery reading was{" "}
+                      {battery}%.
                     </p>
+
+                  </div>
+
+                )}
+
+                {lowDose && (
+
+                  <div className="mt-5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4">
+
+                    <p className="font-semibold text-amber-400">
+                      Low Doses
+                    </p>
+
+                    <p className="mt-1 text-sm text-slate-300">
+                      An estimated{" "}
+                      {device.remaining_doses} doses
+                      remain.
+                    </p>
+
+                  </div>
+
+                )}
+
+                {/* AI USAGE CHECK */}
+
+                <section className="mt-8 rounded-2xl border border-violet-500/30 bg-slate-900 p-6">
+
+                  <div className="flex items-center gap-4">
+
+                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-violet-500/15 text-2xl text-violet-400">
+                      ✦
+                    </div>
+
+                    <div>
+
+                      <h2 className="text-2xl font-bold">
+                        AI Usage Check
+                      </h2>
+
+                      <p className="mt-1 text-sm text-slate-400">
+                        Checks for changes in the
+                        patient's usual inhaler use.
+                      </p>
+
+                    </div>
+
+                  </div>
+
+                  {/* AI RESULT */}
+
+                  <div
+                    className={`mt-6 rounded-xl border p-5 ${aiColour}`}
+                  >
+
+                    <div className="flex items-start gap-4">
+
+                      <div
+                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-slate-950/50 text-xl font-bold ${aiText}`}
+                      >
+                        {todayUsage === 0
+                          ? "○"
+                          : unusualAI
+                          ? "!"
+                          : ai.score === null
+                          ? "i"
+                          : "✓"}
+                      </div>
+
+                      <div>
+
+                        <p className="text-xs uppercase tracking-widest text-slate-400">
+                          AI Result
+                        </p>
+
+                        <h3
+                          className={`mt-1 text-lg font-bold ${aiText}`}
+                        >
+                          {aiStatus}
+                        </h3>
+
+                        <p className="mt-2 text-sm leading-6 text-slate-300">
+                          {aiDescription}
+                        </p>
+
+                      </div>
+
+                    </div>
+
+                  </div>
+
+                  {/* SIMPLE AI INFORMATION */}
+
+                  <div className="mt-5 grid gap-4 sm:grid-cols-3">
+
+                    <InfoCard
+                      title="Usual Daily Use"
+                      value={
+                        personal.personalBaseline
+                          !== null
+                          ? personal.personalBaseline.toString()
+                          : "--"
+                      }
+                      description="Typical presses on days with recorded use"
+                    />
+
+                    <InfoCard
+                      title="Today's Use"
+                      value={todayUsage.toString()}
+                      description="Recorded presses today"
+                    />
+
+                    <InfoCard
+                      title="Presses Close Together"
+                      value={closePresses.toString()}
+                      description="Pairs of consecutive presses within 15 minutes today"
+                    />
+
+                  </div>
+
+                  {/* VIEW MORE */}
+
+                  <details className="mt-5 rounded-xl border border-slate-700 bg-slate-950/50">
+
+                    <summary className="cursor-pointer p-5 text-sm font-semibold text-cyan-400">
+                      View More
+                    </summary>
+
+                    <div className="space-y-4 px-5 pb-5">
+
+                      <InfoRow
+                        label="Average Presses Per Day"
+                        value={
+                          smartAnalysis.dailyAverage.toFixed(2)
+                        }
+                      />
+
+                      <InfoRow
+                        label="Presses in 30 Days"
+                        value={
+                          smartAnalysis.last30Days.toString()
+                        }
+                      />
+
+                      <InfoRow
+                        label="Days with Recorded Use"
+                        value={`${personal.activeDays} of the previous 28 days`}
+                      />
+
+                      <InfoRow
+                        label="Total Recorded Presses"
+                        value={
+                          totalUsage?.toString()
+                          ?? "--"
+                        }
+                      />
+
+                      <div className="rounded-xl bg-slate-900 p-4">
+
+                        <h4 className="font-semibold text-white">
+                          How does the AI work?
+                        </h4>
+
+                        <p className="mt-2 text-sm leading-6 text-slate-400">
+                          AI learns from previous
+                          records and checks how often
+                          the inhaler is pressed and how
+                          close together the presses are.
+                        </p>
+
+                        <p className="mt-2 text-sm leading-6 text-slate-400">
+                          A change in these patterns may
+                          trigger an alert for review.
+                        </p>
+
+                      </div>
+
+                    </div>
+
+                  </details>
+
+                </section>
+
+                {/* USAGE ALERTS */}
+
+                {(attentionAlerts.length > 0 ||
+                  todayUsage >= 4 ||
+                  higherThanUsual) && (
+
+                  <section className="mt-6 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-5">
+
+                    <h2 className="text-lg font-bold text-amber-400">
+                      Usage Alerts
+                    </h2>
+
+                    {todayUsage >= 4 && (
+
+                      <p className="mt-3 text-sm leading-6 text-slate-300">
+                        {todayUsage} presses recorded
+                        today. This prototype flags
+                        4 or more presses for review.
+                      </p>
+
+                    )}
+
+                    {higherThanUsual && (
+
+                      <p className="mt-3 text-sm leading-6 text-slate-300">
+                        Today's recorded count is
+                        higher than the patient's
+                        usual daily count.
+                      </p>
+
+                    )}
+
+                    {attentionAlerts
+                      .filter(
+                        (alert) =>
+                          alert.title !==
+                            "Higher than usual" &&
+                          alert.title !==
+                            "Unusual Personal Activity"
+                      )
+                      .map((alert, index) => (
+
+                        <div
+                          key={index}
+                          className="mt-4 rounded-xl bg-slate-950/50 p-4"
+                        >
+
+                          <p className="font-semibold text-amber-300">
+                            {alert.title}
+                          </p>
+
+                          <p className="mt-2 text-sm leading-6 text-slate-300">
+                            {alert.message
+                              .replace(
+                                "Your previous",
+                                "The patient's previous"
+                              )
+                              .replace(
+                                /activations/gi,
+                                "presses"
+                              )}
+                          </p>
+
+                        </div>
+
+                      ))}
 
                   </section>
 
                 )}
 
-                {/* DEVICE AND CHART */}
+                {/* WEEKLY COMPARISON */}
+
+                <section className="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-6">
+
+                  <h2 className="text-xl font-bold">
+                    Weekly Comparison
+                  </h2>
+
+                  <p className="mt-2 text-sm text-slate-400">
+                    Compare the patient's recorded
+                    inhaler use over two weeks.
+                  </p>
+
+                  <div className="mt-5 grid gap-4 sm:grid-cols-3">
+
+                    <InfoCard
+                      title="Last 7 Days"
+                      value={currentWeek.toString()}
+                      description="Recorded presses"
+                    />
+
+                    <InfoCard
+                      title="Previous 7 Days"
+                      value={previousWeek.toString()}
+                      description="Recorded presses"
+                    />
+
+                    <InfoCard
+                      title="Weekly Summary"
+                      value={weeklySummary}
+                      description="Compared with the previous 7 days"
+                    />
+
+                  </div>
+
+                </section>
+
+                {/* GRAPH AND DEVICE */}
 
                 <section className="mt-8 grid gap-6 lg:grid-cols-3">
 
-                  {/* CONNECTED DEVICE */}
+                  {/* GRAPH */}
 
-                  <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
+                  <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 lg:col-span-2">
 
-                    <div className="flex items-center justify-between gap-3">
+                    <h2 className="text-xl font-bold">
+                      Last 7 Days
+                    </h2>
 
-                      <p className="text-sm text-slate-400">
-                        Connected Device
-                      </p>
+                    <p className="mt-2 text-sm text-slate-400">
+                      Number of inhaler presses
+                      recorded each day.
+                    </p>
 
-                      <span
-                        className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                          isDeviceOnline
-                            ? "bg-emerald-500/10 text-emerald-400"
-                            : "bg-red-500/10 text-red-400"
-                        }`}
-                      >
-                        {isDeviceOnline
-                          ? "Online"
-                          : "Offline"}
-                      </span>
+                    <div className="mt-8 flex items-end justify-between gap-2 sm:gap-4">
+
+                      {weeklyData.map((item) => (
+
+                        <UsageBar
+                          key={item.date}
+                          day={item.day}
+                          date={item.date}
+                          value={item.count}
+                          max={maxUsage}
+                        />
+
+                      ))}
 
                     </div>
 
-                    <h2 className="mt-2 text-xl font-bold">
-                      {device.device_name ||
-                        "SIMS Smart Inhaler"}
+                  </div>
+
+                  {/* PATIENT DEVICE */}
+
+                  <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6">
+
+                    <h2 className="text-xl font-bold">
+                      Patient's Device
                     </h2>
 
-                    <div className="mt-6 space-y-4">
+                    <p className="mt-2 text-sm text-slate-400">
+                      {device.device_name ||
+                        "SIMS Smart Inhaler"}
+                    </p>
+
+                    <div className="mt-5 space-y-4">
 
                       <InfoRow
                         label="Device ID"
@@ -996,106 +1432,56 @@ function PatientDetails({
                       />
 
                       <InfoRow
-                        label="Total Capacity"
-                        value={`${device.total_doses} doses`}
-                      />
-
-                      <InfoRow
-                        label="Remaining"
-                        value={`${device.remaining_doses} doses`}
-                      />
-
-                      <InfoRow
-                        label="Last Sync"
+                        label="Last Connected"
                         value={
                           device.last_sync
                             ? formatDateTime(
                                 device.last_sync
                               )
-                            : "No sync"
+                            : "No record"
                         }
                       />
 
                     </div>
 
-                    {/* BATTERY MONITORING */}
+                    {/* BATTERY */}
 
-                    <div className="mt-6 rounded-xl border border-slate-700 bg-slate-950/60 p-4">
+                    <div className="mt-5">
 
-                      <div className="flex items-center justify-between">
+                      <div className="flex justify-between text-sm">
 
-                        <div className="flex items-center gap-2">
-
-                          <svg
-                            width="26"
-                            height="16"
-                            viewBox="0 0 28 16"
-                            fill="none"
-                            className={batteryTextColor}
-                            aria-hidden="true"
-                          >
-
-                            <rect
-                              x="1"
-                              y="1"
-                              width="23"
-                              height="14"
-                              rx="3"
-                              stroke="currentColor"
-                              strokeWidth="1.5"
-                            />
-
-                            <rect
-                              x="25"
-                              y="5"
-                              width="2"
-                              height="6"
-                              rx="1"
-                              fill="currentColor"
-                            />
-
-                            {hasBattery && (
-
-                              <rect
-                                x="3"
-                                y="3"
-                                width={
-                                  ((batteryPercentage ?? 0)
-                                    / 100) * 19
-                                }
-                                height="10"
-                                rx="1"
-                                fill="currentColor"
-                              />
-
-                            )}
-
-                          </svg>
-
-                          <span className="text-sm text-slate-300">
-                            Battery Level
-                          </span>
-
-                        </div>
+                        <span className="text-slate-400">
+                          Battery Level
+                        </span>
 
                         <span
-                          className={`text-lg font-bold ${batteryTextColor}`}
+                          className={
+                            !hasBattery
+                              ? "text-slate-400"
+                              : lowBattery
+                              ? "text-red-400"
+                              : "text-emerald-400"
+                          }
                         >
-                         {hasBattery
-  ? `${batteryPercentage}%`
-  : "--"}
+                          {hasBattery
+                            ? `${battery}%`
+                            : "Unavailable"}
                         </span>
 
                       </div>
 
                       {hasBattery && (
 
-                        <div className="mt-4 h-2 overflow-hidden rounded-full bg-slate-800">
+                        <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-800">
 
                           <div
-                            className={`h-full rounded-full transition-all duration-500 ${batteryBarColor}`}
+                            className={`h-full rounded-full ${
+                              lowBattery
+                                ? "bg-red-500"
+                                : "bg-emerald-400"
+                            }`}
                             style={{
-                              width: `${batteryPercentage}%`,
+                              width: `${battery}%`,
                             }}
                           />
 
@@ -1103,14 +1489,7 @@ function PatientDetails({
 
                       )}
 
-                      <p
-                        className={`mt-3 text-sm font-semibold ${batteryTextColor}`}
-                      >
-                        {batteryStatus}
-                      </p>
-
                       <p className="mt-2 text-xs text-slate-400">
-                        Last updated:{" "}
                         {device.battery_updated_at
                           ? formatDateTime(
                               device.battery_updated_at
@@ -1122,22 +1501,24 @@ function PatientDetails({
 
                     {/* DOSE LEVEL */}
 
-                    <div className="mt-6">
+                    <div className="mt-5">
 
                       <div className="flex justify-between text-sm">
 
                         <span className="text-slate-400">
-                          Dose Level
+                          Doses Left
                         </span>
 
                         <span
-                          className={`font-semibold ${
+                          className={
                             lowDose
                               ? "text-amber-400"
                               : "text-cyan-400"
-                          }`}
+                          }
                         >
-                          {Math.round(dosePercentage)}%
+                          {device.total_doses > 0
+                            ? `${dosePercentage}%`
+                            : "--"}
                         </span>
 
                       </div>
@@ -1157,922 +1538,15 @@ function PatientDetails({
 
                       </div>
 
-                    </div>
-
-                  </div>
-
-                  {/* WEEKLY CHART */}
-
-                  <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 lg:col-span-2">
-
-                    <p className="text-sm text-slate-400">
-                      Usage Analytics
-                    </p>
-
-                    <h2 className="mt-2 text-xl font-semibold">
-                      7-Day Usage Trend
-                    </h2>
-
-                    <div className="mt-10 flex h-64 items-end justify-between gap-2 sm:gap-4">
-
-                      {weeklyData.map((item) => (
-
-                        <UsageBar
-                          key={item.date}
-                          day={item.day}
-                          date={item.date}
-                          value={item.count}
-                          max={maxUsage}
-                        />
-
-                      ))}
-
-                    </div>
-
-                    <div className="mt-8 grid grid-cols-2 gap-4">
-
-                      <SummaryCard
-                        title="Weekly Activations"
-                        value={smartAnalysis.last7Days.toString()}
-                        subtitle="Last 7 days"
-                      />
-
-                      <SummaryCard
-                        title="Previous Week"
-                        value={smartAnalysis.previous7Days.toString()}
-                        subtitle="Previous 7 days"
-                      />
-
-                    </div>
-
-                  </div>
-
-                </section>
-
-                {/* REVIEW ALERT */}
-
-                {(todayUsage >= 4 || lowDose) && (
-
-                  <section className="mt-8 rounded-2xl border border-amber-500/20 bg-amber-500/5 p-5">
-
-                    <p className="font-semibold text-amber-300">
-                      Usage Review
-                    </p>
-
-                    {todayUsage >= 4 && (
-
-                      <p className="mt-2 text-sm text-slate-300">
-                        {todayUsage} activations recorded
-                        today. The prototype review
-                        threshold is 4 activations.
-                      </p>
-
-                    )}
-
-                    {lowDose && (
-
-                      <p className="mt-2 text-sm text-slate-300">
-                        The estimated remaining dose
-                        count is {device.remaining_doses}.
-                      </p>
-
-                    )}
-
-                  </section>
-
-                )}
-
-                {/* DOCTOR SMART INSIGHTS */}
-
-                <section className="mt-8 rounded-2xl border border-cyan-500/20 bg-slate-900 p-6">
-
-                  <div className="flex flex-wrap items-center justify-between gap-4">
-
-                    <div>
-
-                      <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-400">
-                        SIMS-CLOUD ANALYTICS
-                      </p>
-
-                      <h2 className="mt-2 text-2xl font-bold">
-                        Doctor Smart Insights
-                      </h2>
-
-                      <p className="mt-2 text-sm text-slate-400">
-                        Automated analysis of this
-                        patient's recorded inhaler activity.
+                      <p className="mt-2 text-xs text-slate-400">
+                        Estimated{" "}
+                        {device.remaining_doses} of{" "}
+                        {device.total_doses} doses left
                       </p>
 
                     </div>
 
-                    <span className="rounded-full border border-cyan-500/20 bg-cyan-500/10 px-4 py-2 text-xs font-semibold text-cyan-400">
-                      Pattern Analysis
-                    </span>
-
                   </div>
-
-                  {/* INSIGHT CARDS */}
-
-                  <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-
-                    <SummaryCard
-                      title="Weekly Trend"
-                      value={
-                        smartAnalysis.percentageChange === null
-                          ? "--"
-                          : `${
-                              smartAnalysis.percentageChange > 0
-                                ? "+"
-                                : ""
-                            }${smartAnalysis.percentageChange}%`
-                      }
-                      subtitle={smartAnalysis.trend}
-                    />
-
-                    <SummaryCard
-                      title="Daily Average"
-                      value={smartAnalysis.dailyAverage.toFixed(2)}
-                      subtitle="Activations per day · 7 days"
-                    />
-
-                    <SummaryCard
-                      title="Night-time Usage"
-                      value={smartAnalysis.nightUsage.toString()}
-                      subtitle="10 PM – 6 AM · Last 7 days"
-                    />
-
-                    <SummaryCard
-                      title="30-Day Usage"
-                      value={smartAnalysis.last30Days.toString()}
-                      subtitle="Recorded activations"
-                    />
-
-                  </div>
-
-                  {/* PATTERN DETECTION */}
-{/* PATIENT-SPECIFIC ANOMALY ANALYSIS */}
-<section className="mt-8 rounded-2xl border border-cyan-500/20 bg-slate-950/50 p-6">
-
-  {/* HEADER */}
-  <div className="flex flex-wrap items-center justify-between gap-3">
-    <div>
-      <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-400">
-        Adaptive Analytics
-      </p>
-
-      <h3 className="mt-2 text-xl font-semibold text-white">
-        Patient-Specific Anomaly Analysis
-      </h3>
-
-      <p className="mt-2 text-sm text-slate-400">
-        Personalised statistical analysis based on
-        the patient's recorded inhaler activity.
-      </p>
-    </div>
-
-    <span className="rounded-full bg-violet-500/10 px-4 py-2 text-xs font-semibold text-violet-400">
-      Anomaly Detection
-    </span>
-  </div>
-
-  {/* ANALYSIS CARDS */}
-  <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-
-    {/* PERSONAL BASELINE */}
-    <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-      <p className="text-sm text-slate-400">
-        Patient Baseline
-      </p>
-
-      <p className="mt-3 text-3xl font-bold text-cyan-400">
-        {smartAnalysis.personalAnalysis.personalBaseline ?? "--"}
-      </p>
-
-      <p className="mt-2 text-xs text-slate-500">
-        Median activations per active day
-      </p>
-    </div>
-
-    {/* ADAPTIVE THRESHOLD */}
-    <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-      <p className="text-sm text-slate-400">
-        Adaptive Threshold
-      </p>
-
-      <p className="mt-3 text-3xl font-bold text-violet-400">
-        {smartAnalysis.personalAnalysis.adaptiveThreshold ?? "--"}
-      </p>
-
-      <p className="mt-2 text-xs text-slate-500">
-        Personalised detection threshold
-      </p>
-    </div>
-
-    {/* TODAY ACTIVITY */}
-    <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-      <p className="text-sm text-slate-400">
-        Today's Activity
-      </p>
-
-      <p className="mt-3 text-3xl font-bold text-cyan-400">
-        {smartAnalysis.todayCount}
-      </p>
-
-      <p className="mt-2 text-xs text-slate-500">
-        Recorded activations today
-      </p>
-    </div>
-
-    {/* ACTIVE DAYS */}
-    <div className="rounded-xl border border-slate-800 bg-slate-900 p-5">
-      <p className="text-sm text-slate-400">
-        Active Days
-      </p>
-
-      <p className="mt-3 text-3xl font-bold text-emerald-400">
-        {smartAnalysis.personalAnalysis.activeDays}
-      </p>
-
-      <p className="mt-2 text-xs text-slate-500">
-        Previous 28 days
-      </p>
-    </div>
-
-  </div>
-
-  {/* BASELINE PROGRESS */}
-  <div className="mt-6 rounded-xl border border-slate-800 bg-slate-900 p-5">
-
-    <div className="flex items-center justify-between gap-3">
-      <p className="font-semibold text-white">
-        Patient Baseline Progress
-      </p>
-
-      <span className="font-bold text-cyan-400">
-        {smartAnalysis.personalAnalysis.baselineProgress}%
-      </span>
-    </div>
-
-    <div
-      role="progressbar"
-      aria-label="Patient baseline progress"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={
-        smartAnalysis.personalAnalysis.baselineProgress
-      }
-      className="mt-4 h-3 overflow-hidden rounded-full bg-slate-800"
-    >
-      <div
-        className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-violet-500 transition-all duration-700"
-        style={{
-          width: `${smartAnalysis.personalAnalysis.baselineProgress}%`,
-        }}
-      />
-    </div>
-
-    <p className="mt-3 text-sm text-slate-400">
-      {smartAnalysis.personalAnalysis.baselineReady
-        ? "Minimum activity history reached. Personalised analysis is available."
-        : `${smartAnalysis.personalAnalysis.activeDays} of 7 required active days recorded.`}
-    </p>
-
-  </div>
-
-  {/* ANOMALY DETECTION STATUS */}
-  <div
-    className={`mt-5 rounded-xl border p-5 ${
-      !smartAnalysis.personalAnalysis.baselineReady
-        ? "border-blue-500/20 bg-blue-500/5"
-        : smartAnalysis.personalAnalysis.anomalyDetected
-        ? "border-amber-500/30 bg-amber-500/5"
-        : "border-cyan-500/20 bg-cyan-500/5"
-    }`}
-  >
-
-    <div className="flex items-start gap-4">
-
-      <div
-        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-xl font-bold ${
-          !smartAnalysis.personalAnalysis.baselineReady
-            ? "bg-blue-500/10 text-blue-400"
-            : smartAnalysis.personalAnalysis.anomalyDetected
-            ? "bg-amber-500/10 text-amber-400"
-            : "bg-cyan-500/10 text-cyan-400"
-        }`}
-      >
-        {!smartAnalysis.personalAnalysis.baselineReady
-          ? "i"
-          : smartAnalysis.personalAnalysis.anomalyDetected
-          ? "!"
-          : "✓"}
-      </div>
-
-      <div>
-        <p className="text-xs uppercase tracking-widest text-slate-400">
-          Patient Activity Status
-        </p>
-
-        <h4
-          className={`mt-1 text-lg font-semibold ${
-            !smartAnalysis.personalAnalysis.baselineReady
-              ? "text-blue-400"
-              : smartAnalysis.personalAnalysis.anomalyDetected
-              ? "text-amber-400"
-              : "text-cyan-400"
-          }`}
-        >
-          {smartAnalysis.personalAnalysis.anomalyStatus}
-        </h4>
-
-        <p className="mt-2 text-sm leading-6 text-slate-400">
-          {!smartAnalysis.personalAnalysis.baselineReady
-            ? "Insufficient recorded activity to establish this patient's personal baseline."
-            : smartAnalysis.personalAnalysis.anomalyDetected
-            ? `The patient recorded ${smartAnalysis.todayCount} activations today, reaching or exceeding the personalised threshold of ${smartAnalysis.personalAnalysis.adaptiveThreshold}. Review the recorded activity and device history.`
-            : "Today's recorded activity remains below the personalised detection threshold."}
-        </p>
-      </div>
-
-    </div>
-  </div>
-
-  {/* NIGHT PATTERN ANALYSIS */}
-  <div className="mt-5 rounded-xl border border-violet-500/20 bg-violet-500/5 p-5">
-
-    <div className="flex flex-wrap items-center justify-between gap-3">
-
-      <div className="flex items-center gap-3">
-        <span className="text-2xl text-violet-400">
-          ☾
-        </span>
-
-        <h4 className="font-semibold text-violet-400">
-          Night-time Pattern Analysis
-        </h4>
-      </div>
-
-      {smartAnalysis.personalAnalysis.nightPatternChanged && (
-        <span className="rounded-full bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-400">
-          Change Detected
-        </span>
-      )}
-
-    </div>
-
-    <div className="mt-4 grid gap-4 sm:grid-cols-2">
-
-      <div>
-        <p className="text-sm text-slate-400">
-          Recent Night Activity
-        </p>
-
-        <p className="mt-1 text-2xl font-bold text-white">
-          {smartAnalysis.personalAnalysis.recentNightDays}
-          <span className="ml-2 text-sm font-normal text-slate-400">
-            days
-          </span>
-        </p>
-
-        <p className="mt-1 text-xs text-slate-500">
-          Last 7 days
-        </p>
-      </div>
-
-      <div>
-        <p className="text-sm text-slate-400">
-          Patient's Usual Weekly Pattern
-        </p>
-
-        <p className="mt-1 text-2xl font-bold text-white">
-          {smartAnalysis.personalAnalysis.usualNightDays ?? "--"}
-          <span className="ml-2 text-sm font-normal text-slate-400">
-            days
-          </span>
-        </p>
-
-        <p className="mt-1 text-xs text-slate-500">
-          Median of previous 3 weeks
-        </p>
-      </div>
-
-    </div>
-
-    <p className="mt-4 text-sm leading-6 text-slate-400">
-      {!smartAnalysis.personalAnalysis.nightBaselineReady
-        ? "Additional historical activity is required for night-time pattern comparison."
-        : smartAnalysis.personalAnalysis.nightPatternChanged
-        ? "An increase in the frequency of recorded night-time activity has been detected."
-        : "No unusual increase in night-time activity frequency detected."}
-    </p>
-
-  </div>
-
-  {/* ANALYSIS METHOD */}
-  <div className="mt-5 rounded-xl border border-slate-800 bg-slate-900 p-5">
-
-    <h4 className="font-semibold text-slate-300">
-      Analysis Method
-    </h4>
-
-    <div className="mt-4 grid gap-4 sm:grid-cols-2">
-
-      <div>
-        <p className="text-xs text-slate-500">
-          Detection Method
-        </p>
-
-        <p className="mt-1 text-sm font-medium text-cyan-400">
-          Median & MAD
-        </p>
-      </div>
-
-      <div>
-        <p className="text-xs text-slate-500">
-          Median Absolute Deviation
-        </p>
-
-        <p className="mt-1 text-sm font-medium text-cyan-400">
-          {smartAnalysis.personalAnalysis.medianDeviation ?? "--"}
-        </p>
-      </div>
-
-      <div>
-        <p className="text-xs text-slate-500">
-          Historical Window
-        </p>
-
-        <p className="mt-1 text-sm font-medium text-white">
-          Previous 28 days
-        </p>
-      </div>
-
-      <div>
-        <p className="text-xs text-slate-500">
-          Minimum Baseline Requirement
-        </p>
-
-        <p className="mt-1 text-sm font-medium text-white">
-          7 active days
-        </p>
-      </div>
-
-    </div>
-  </div>
-
-  {/* DISCLAIMER */}
-  <p className="mt-5 text-xs leading-5 text-slate-500">
-    Statistical anomaly detection is based on recorded
-    device activations. Missing records and device
-    connectivity may affect results. These experimental
-    thresholds have not been clinically validated and
-    must not be interpreted as prescribed dosage limits
-    or a medical diagnosis.
-  </p>
-
-</section>
-{/* DOCTOR AI PATTERN INTELLIGENCE */}
-<section className="mt-8 rounded-2xl border border-violet-500/30 bg-gradient-to-br from-violet-950/30 to-slate-950 p-6">
-
-  {/* HEADER */}
-  <div className="flex flex-wrap items-center justify-between gap-4">
-    <div>
-      <p className="text-xs font-semibold uppercase tracking-[0.2em] text-violet-400">
-        Machine Learning Analytics
-      </p>
-
-      <h3 className="mt-2 text-xl font-bold text-white">
-        AI Pattern Intelligence
-      </h3>
-
-      <p className="mt-2 text-sm text-slate-400">
-        Machine learning analysis of this patient's
-        recorded inhaler activity.
-      </p>
-    </div>
-
-    <span className="rounded-full border border-violet-500/20 bg-violet-500/10 px-4 py-2 text-xs font-semibold text-violet-400">
-      Isolation Forest
-    </span>
-  </div>
-
-  {/* AI ANALYSIS CARDS */}
-  <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-
-    {/* ANOMALY SCORE */}
-    <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-5">
-      <p className="text-sm text-slate-400">
-        Anomaly Score
-      </p>
-
-      <p
-        className={`mt-3 text-3xl font-bold ${
-          smartAnalysis.mlAnalysis.status === "Unusual pattern"
-            ? "text-amber-400"
-            : "text-violet-400"
-        }`}
-      >
-        {smartAnalysis.mlAnalysis.score === null
-          ? "--"
-          : smartAnalysis.mlAnalysis.score.toFixed(3)}
-      </p>
-
-      <p className="mt-2 text-xs text-slate-500">
-        Anomaly scale 0–1
-      </p>
-    </div>
-
-    {/* TRAINING DATA */}
-    <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-5">
-      <p className="text-sm text-slate-400">
-        Training Data
-      </p>
-
-      <p className="mt-3 text-3xl font-bold text-cyan-400">
-        {smartAnalysis.mlAnalysis.n}
-      </p>
-
-      <p className="mt-2 text-xs text-slate-500">
-        Eligible historical days
-      </p>
-    </div>
-
-    {/* ML THRESHOLD */}
-    <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-5">
-      <p className="text-sm text-slate-400">
-        ML Threshold
-      </p>
-
-      <p className="mt-3 text-3xl font-bold text-amber-400">
-        0.620
-      </p>
-
-      <p className="mt-2 text-xs text-slate-500">
-        Experimental detection threshold
-      </p>
-    </div>
-
-    {/* ISOLATION TREES */}
-    <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-5">
-      <p className="text-sm text-slate-400">
-        Isolation Trees
-      </p>
-
-      <p className="mt-3 text-3xl font-bold text-emerald-400">
-        128
-      </p>
-
-      <p className="mt-2 text-xs text-slate-500">
-        Configured ensemble size
-      </p>
-    </div>
-
-  </div>
-
-  {/* TRAINING PROGRESS */}
-  <div className="mt-6 rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-
-    <div className="flex items-center justify-between gap-3">
-      <p className="font-semibold text-white">
-        Patient ML Training Data Progress
-      </p>
-
-      <span className="font-bold text-violet-400">
-        {Math.min(
-          100,
-          Math.round(
-            (smartAnalysis.mlAnalysis.n / 14) * 100
-          )
-        )}%
-      </span>
-    </div>
-
-    <div
-      role="progressbar"
-      aria-label="Patient ML training data progress"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.min(
-        100,
-        Math.round(
-          (smartAnalysis.mlAnalysis.n / 14) * 100
-        )
-      )}
-      className="mt-4 h-3 overflow-hidden rounded-full bg-slate-800"
-    >
-      <div
-        className="h-full rounded-full bg-gradient-to-r from-violet-500 via-purple-500 to-cyan-400 transition-all duration-700"
-        style={{
-          width: `${Math.min(
-            100,
-            (smartAnalysis.mlAnalysis.n / 14) * 100
-          )}%`,
-        }}
-      />
-    </div>
-
-    <p className="mt-3 text-sm text-slate-400">
-      {smartAnalysis.mlAnalysis.n >= 14
-        ? "Minimum training data quantity reached. Sufficient pattern variety is also required."
-        : `${smartAnalysis.mlAnalysis.n} of 14 required historical days available.`}
-    </p>
-
-  </div>
-
-  {/* AI DETECTION STATUS */}
-  <div
-    className={`mt-5 rounded-xl border p-5 ${
-      smartAnalysis.mlAnalysis.status === "Unusual pattern"
-        ? "border-amber-500/30 bg-amber-500/5"
-        : smartAnalysis.mlAnalysis.score === null
-        ? "border-blue-500/20 bg-blue-500/5"
-        : "border-cyan-500/20 bg-cyan-500/5"
-    }`}
-  >
-
-    <div className="flex items-start gap-4">
-
-      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-violet-500/10 text-2xl text-violet-400">
-        ✧
-      </div>
-
-      <div>
-        <p className="text-xs uppercase tracking-widest text-slate-400">
-          AI Detection Status
-        </p>
-
-        <h4
-          className={`mt-2 text-lg font-bold ${
-            smartAnalysis.mlAnalysis.status === "Unusual pattern"
-              ? "text-amber-400"
-              : smartAnalysis.mlAnalysis.score === null
-              ? "text-blue-400"
-              : "text-cyan-400"
-          }`}
-        >
-          {smartAnalysis.mlAnalysis.status}
-        </h4>
-
-        <p className="mt-2 text-sm leading-6 text-slate-400">
-          {smartAnalysis.mlAnalysis.status ===
-          "Building ML baseline"
-            ? "Additional recorded activity is required to establish this patient's machine learning baseline."
-
-            : smartAnalysis.mlAnalysis.status ===
-              "Unusual pattern"
-            ? "The model has flagged an unusual combination of activity characteristics. Review the patient's recorded activation history and device data."
-
-            : smartAnalysis.mlAnalysis.status ===
-              "Insufficient pattern variety"
-            ? "The available historical records have insufficient variation for this model."
-
-            : smartAnalysis.mlAnalysis.status ===
-              "No activity today"
-            ? "No activations have been recorded today for analysis."
-
-            : "The model has not flagged an unusual activity pattern today."}
-        </p>
-
-      </div>
-
-    </div>
-
-  </div>
-
-  {/* MODEL INFORMATION */}
-  <div className="mt-5 rounded-xl border border-slate-800 bg-slate-900/60 p-5">
-
-    <h4 className="font-semibold text-white">
-      Machine Learning Model Information
-    </h4>
-
-    <div className="mt-4 grid gap-5 sm:grid-cols-2">
-
-      <div>
-        <p className="text-xs text-slate-500">
-          Algorithm
-        </p>
-        <p className="mt-1 text-sm font-semibold text-violet-400">
-          Isolation Forest
-        </p>
-      </div>
-
-      <div>
-        <p className="text-xs text-slate-500">
-          Learning Method
-        </p>
-        <p className="mt-1 text-sm font-semibold text-cyan-400">
-          Unsupervised Machine Learning
-        </p>
-      </div>
-
-      <div>
-        <p className="text-xs text-slate-500">
-          Historical Window
-        </p>
-        <p className="mt-1 text-sm text-white">
-          Previous 28 days
-        </p>
-      </div>
-
-      <div>
-        <p className="text-xs text-slate-500">
-          Minimum Training Requirement
-        </p>
-        <p className="mt-1 text-sm text-white">
-          14 eligible days and 3 distinct patterns
-        </p>
-      </div>
-
-    </div>
-
-    {/* BEHAVIOURAL FEATURES */}
-    <div className="mt-5 flex flex-wrap gap-2">
-
-      <span className="rounded-full bg-cyan-500/10 px-3 py-2 text-xs font-medium text-cyan-400">
-        Daily Frequency
-      </span>
-
-      <span className="rounded-full bg-violet-500/10 px-3 py-2 text-xs font-medium text-violet-400">
-        Night-time Activity
-      </span>
-
-      <span className="rounded-full bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-400">
-        Rapid Activations
-      </span>
-
-    </div>
-
-  </div>
-
-  {/* DISCLAIMER */}
-  <p className="mt-5 text-xs leading-5 text-slate-500">
-    This experimental machine learning model identifies
-    unusual recorded activity patterns. Anomaly scores
-    do not represent disease severity, medical risk or
-    the probability of an asthma attack. Results require
-    professional interpretation and may be affected by
-    incomplete device records.
-  </p>
-
-</section>
-                  <div className="mt-8">
-
-                    <h3 className="text-lg font-semibold">
-                      Usage Pattern Detection
-                    </h3>
-
-                    <div className="mt-4 space-y-3">
-
-                      {smartAnalysis.patternAlerts.length === 0 ? (
-
-                        <div className="rounded-xl border border-slate-700 bg-slate-950/50 p-5">
-
-                          <p className="font-semibold text-slate-300">
-                            No Pattern Changes Flagged
-                          </p>
-
-                          <p className="mt-2 text-sm text-slate-400">
-                            No changes matched the current
-                            detection rules.
-                          </p>
-
-                        </div>
-
-                      ) : (
-
-                        smartAnalysis.patternAlerts.map(
-                          (alert) => (
-
-                            <div
-                              key={alert.title}
-                              className={`rounded-xl border p-5 ${
-                                alert.type === "attention"
-                                  ? "border-amber-500/30 bg-amber-500/5"
-                                  : "border-blue-500/30 bg-blue-500/5"
-                              }`}
-                            >
-
-                              <div className="flex items-start gap-4">
-
-                                <div
-                                  aria-hidden="true"
-                                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-xl font-bold ${
-                                    alert.type === "attention"
-                                      ? "bg-amber-500/10 text-amber-400"
-                                      : "bg-blue-500/10 text-blue-400"
-                                  }`}
-                                >
-                                  {alert.type === "attention"
-                                    ? "!"
-                                    : "i"}
-                                </div>
-
-                                <div>
-
-                                  <p
-                                    className={`font-semibold ${
-                                      alert.type === "attention"
-                                        ? "text-amber-300"
-                                        : "text-blue-300"
-                                    }`}
-                                  >
-                                    {alert.title === "Building Your Usage Baseline"
-                                      ? "Building Patient Usage Baseline"
-                                      : alert.title}
-                                  </p>
-
-                                  <p className="mt-2 text-sm leading-6 text-slate-300">
-                                    {alert.message
-                                      .replace(
-                                        "Your previous",
-                                        "The patient's previous"
-                                      )
-                                      .replace(
-                                        /^1 activations were/,
-                                        "1 activation was"
-                                      )}
-                                  </p>
-
-                                </div>
-
-                              </div>
-
-                            </div>
-
-                          )
-                        )
-
-                      )}
-
-                    </div>
-
-                  </div>
-
-                  {/* AUTOMATIC SUMMARY */}
-
-                  <div className="mt-6 rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-5">
-
-                    <div className="flex items-center gap-3">
-
-                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500/10 text-xl text-cyan-400">
-                        ✦
-                      </div>
-
-                      <div>
-
-                        <h3 className="font-semibold text-cyan-300">
-                          Patient Activity Summary
-                        </h3>
-
-                        <p className="text-xs text-slate-400">
-                          Based on recorded activity
-                        </p>
-
-                      </div>
-
-                    </div>
-
-                    <div className="mt-5 space-y-4">
-
-                      {smartAnalysis.insights.map(
-                        (insight, index) => (
-
-                          <div
-                            key={index}
-                            className="flex items-start gap-3"
-                          >
-
-                            <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-cyan-400" />
-
-                            <p className="text-sm leading-6 text-slate-300">
-                              {insight
-                                .replace(
-                                  /^1 night-time activations/,
-                                  "1 night-time activation"
-                                )
-                                .replace(
-                                  /^1 activations/,
-                                  "1 activation"
-                                )}
-                            </p>
-
-                          </div>
-
-                        )
-                      )}
-
-                    </div>
-
-                  </div>
-
-                  <p className="mt-5 text-xs leading-5 text-slate-400">
-                    Analysis includes today and uses
-                    Malaysia time. Records without valid
-                    timestamps are excluded from time-based
-                    analysis. Detection rules are experimental
-                    and require professional interpretation.
-                  </p>
 
                 </section>
 
@@ -2084,38 +1558,40 @@ function PatientDetails({
 
                     <div>
 
-                      <p className="text-sm text-slate-400">
-                        Patient Activity
-                      </p>
-
-                      <h2 className="mt-1 text-xl font-semibold">
-                        Inhaler Usage History
+                      <h2 className="text-xl font-bold">
+                        Usage History
                       </h2>
 
-                      <p className="mt-2 text-xs text-slate-400">
-                        Up to 100 recent records
+                      <p className="mt-2 text-sm text-slate-400">
+                        Recent records in Malaysia time.
                       </p>
 
                     </div>
 
-                    <button
-                      onClick={() =>
-                        setRefreshKey((value) => value + 1)
-                      }
-                      className="rounded-xl border border-slate-700 px-4 py-2 text-sm text-slate-300 transition hover:border-cyan-500 hover:text-cyan-400"
-                    >
-                      Refresh
-                    </button>
+                    {usage.length > 5 && (
+
+                      <button
+                        onClick={() =>
+                          setShowAll((v) => !v)
+                        }
+                        className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 px-4 py-2 text-sm text-cyan-400"
+                      >
+                        {showAll
+                          ? "Show Less"
+                          : "View More"}
+                      </button>
+
+                    )}
 
                   </div>
 
                   <div className="mt-6 overflow-x-auto">
 
-                    <table className="w-full min-w-[750px] text-left">
+                    <table className="w-full min-w-[550px] text-left">
 
                       <thead>
 
-                        <tr className="border-b border-slate-800 text-sm text-slate-400">
+                        <tr className="border-b border-slate-700 text-sm text-slate-400">
 
                           <th className="pb-4 font-medium">
                             Date
@@ -2126,15 +1602,11 @@ function PatientDetails({
                           </th>
 
                           <th className="pb-4 font-medium">
-                            Sensor Value
+                            Activity
                           </th>
 
                           <th className="pb-4 font-medium">
-                            Event
-                          </th>
-
-                          <th className="pb-4 font-medium">
-                            Remaining
+                            Doses Left
                           </th>
 
                         </tr>
@@ -2148,54 +1620,57 @@ function PatientDetails({
                           <tr>
 
                             <td
-                              colSpan={5}
+                              colSpan={4}
                               className="py-10 text-center text-slate-400"
                             >
-                              No inhaler usage records available.
+                              No records available.
                             </td>
 
                           </tr>
 
                         ) : (
 
-                          usage.map((item) => (
+                          usage
+                            .slice(0, showAll ? 100 : 5)
+                            .map((item) => (
 
-                            <tr
-                              key={item.id}
-                              className="border-b border-slate-800/70"
-                            >
+                              <tr
+                                key={item.id}
+                                className="border-b border-slate-800"
+                              >
 
-                              <td className="py-4 text-slate-300">
-                                {formatDate(item.used_at)}
-                              </td>
+                                <td className="py-4 text-slate-300">
+                                  {formatDate(
+                                    item.used_at
+                                  )}
+                                </td>
 
-                              <td className="py-4 text-white">
-                                {formatTime(item.used_at)}
-                              </td>
+                                <td className="py-4 text-white">
+                                  {formatTime(
+                                    item.used_at
+                                  )}
+                                </td>
 
-                              <td className="py-4 text-slate-300">
-                                {item.sensor_value ?? "-"}
-                              </td>
+                                <td className="py-4">
 
-                              <td className="py-4">
+                                  <span className="rounded-full bg-cyan-500/10 px-3 py-1 text-xs text-cyan-400">
 
-                                <span className="rounded-full bg-cyan-500/10 px-3 py-1 text-xs font-medium text-cyan-400">
+                                    {item.activation_detected
+                                      ? "Inhaler Press"
+                                      : "Device Reading"}
 
-                                  {item.activation_detected
-                                    ? "Activation"
-                                    : "Sensor Reading"}
+                                  </span>
 
-                                </span>
+                                </td>
 
-                              </td>
+                                <td className="py-4 text-slate-300">
+                                  {item.remaining_doses
+                                    ?? "--"}
+                                </td>
 
-                              <td className="py-4 text-slate-300">
-                                {item.remaining_doses ?? "-"}
-                              </td>
+                              </tr>
 
-                            </tr>
-
-                          ))
+                            ))
 
                         )}
 
@@ -2205,18 +1680,29 @@ function PatientDetails({
 
                   </div>
 
+                  {showAll && (
+
+                    <p className="mt-4 text-xs text-slate-400">
+                      Showing up to 100 recent records.
+                    </p>
+
+                  )}
+
                 </section>
 
                 {/* DISCLAIMER */}
 
-                <section className="mt-6 rounded-2xl border border-amber-500/20 bg-amber-500/5 px-5 py-4">
+                <section className="mt-6 rounded-xl border border-slate-800 bg-slate-900/50 p-5">
 
-                  <p className="text-sm leading-6 text-amber-200">
-                    SIMS-Cloud provides device activity
-                    monitoring to support healthcare review.
-                    Recorded activations do not confirm actual
-                    inhalation. Automated indicators are not
-                    medical diagnoses or treatment recommendations.
+                  <p className="text-xs leading-6 text-slate-400">
+                    SIMS-Cloud records inhaler presses
+                    to support monitoring. A recorded
+                    press does not confirm inhalation.
+                    Missing records may affect results.
+                    AI findings and review levels are
+                    experimental and do not provide
+                    medical diagnoses, prescribed dose
+                    limits or treatment recommendations.
                   </p>
 
                 </section>
@@ -2244,10 +1730,14 @@ function SummaryCard({
   title,
   value,
   subtitle,
+  warning = false,
+  success = false,
 }: {
   title: string;
   value: string;
   subtitle: string;
+  warning?: boolean;
+  success?: boolean;
 }) {
 
   return (
@@ -2258,7 +1748,15 @@ function SummaryCard({
         {title}
       </p>
 
-      <p className="mt-3 break-words text-2xl font-bold text-cyan-400">
+      <p
+        className={`mt-3 break-words text-2xl font-bold ${
+          warning
+            ? "text-amber-400"
+            : success
+            ? "text-emerald-400"
+            : "text-white"
+        }`}
+      >
         {value}
       </p>
 
@@ -2269,6 +1767,42 @@ function SummaryCard({
     </div>
 
   );
+}
+
+// ==========================================
+// INFORMATION CARD
+// ==========================================
+
+function InfoCard({
+  title,
+  value,
+  description,
+}: {
+  title: string;
+  value: string;
+  description: string;
+}) {
+
+  return (
+
+    <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-5">
+
+      <p className="text-sm text-slate-400">
+        {title}
+      </p>
+
+      <p className="mt-3 break-words text-2xl font-bold text-cyan-400">
+        {value}
+      </p>
+
+      <p className="mt-2 text-xs leading-5 text-slate-400">
+        {description}
+      </p>
+
+    </div>
+
+  );
+
 }
 
 // ==========================================
@@ -2285,7 +1819,7 @@ function InfoRow({
 
   return (
 
-    <div className="flex items-center justify-between gap-5 border-b border-slate-800 pb-4">
+    <div className="flex items-center justify-between gap-4 border-b border-slate-800 pb-3">
 
       <span className="text-sm text-slate-400">
         {label}
@@ -2298,10 +1832,11 @@ function InfoRow({
     </div>
 
   );
+
 }
 
 // ==========================================
-// WEEKLY USAGE BAR
+// GRAPH
 // ==========================================
 
 function UsageBar({
@@ -2343,27 +1878,33 @@ function UsageBar({
 
       </div>
 
-      <span className="mt-3 text-xs font-medium text-slate-400">
+      <span className="mt-3 text-xs text-slate-300">
         {day}
       </span>
 
-      <span className="mt-1 hidden text-[10px] text-slate-500 sm:block">
+      <span className="mt-1 hidden text-[10px] text-slate-400 sm:block">
         {date}
       </span>
 
     </div>
 
   );
+
 }
 
 // ==========================================
 // MALAYSIA DATE AND TIME
 // ==========================================
 
-function formatTime(dateString: string | null) {
+function formatTime(
+  dateString: string | null
+) {
 
-  if (!dateString || Number.isNaN(Date.parse(dateString))) {
-    return "Unknown";
+  if (
+    !dateString ||
+    Number.isNaN(Date.parse(dateString))
+  ) {
+    return "--";
   }
 
   return new Date(dateString).toLocaleTimeString(
@@ -2371,15 +1912,21 @@ function formatTime(dateString: string | null) {
     {
       hour: "2-digit",
       minute: "2-digit",
-      timeZone: "Asia/Kuala_Lumpur",
+      timeZone: TIME_ZONE,
     }
   );
+
 }
 
-function formatDate(dateString: string | null) {
+function formatDate(
+  dateString: string | null
+) {
 
-  if (!dateString || Number.isNaN(Date.parse(dateString))) {
-    return "Unknown";
+  if (
+    !dateString ||
+    Number.isNaN(Date.parse(dateString))
+  ) {
+    return "--";
   }
 
   return new Date(dateString).toLocaleDateString(
@@ -2388,15 +1935,21 @@ function formatDate(dateString: string | null) {
       day: "2-digit",
       month: "short",
       year: "numeric",
-      timeZone: "Asia/Kuala_Lumpur",
+      timeZone: TIME_ZONE,
     }
   );
+
 }
 
-function formatDateTime(dateString: string | null) {
+function formatDateTime(
+  dateString: string | null
+) {
 
-  if (!dateString || Number.isNaN(Date.parse(dateString))) {
-    return "Unknown";
+  if (
+    !dateString ||
+    Number.isNaN(Date.parse(dateString))
+  ) {
+    return "--";
   }
 
   return new Date(dateString).toLocaleString(
@@ -2407,7 +1960,8 @@ function formatDateTime(dateString: string | null) {
       year: "numeric",
       hour: "2-digit",
       minute: "2-digit",
-      timeZone: "Asia/Kuala_Lumpur",
+      timeZone: TIME_ZONE,
     }
   );
+
 }

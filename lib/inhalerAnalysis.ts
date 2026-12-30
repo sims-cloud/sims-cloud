@@ -1,5 +1,5 @@
 // ==========================================
-// SIMS-CLOUD SMART PATTERN ANALYSIS
+// SIMS-CLOUD SMART USAGE ANALYSIS
 // ==========================================
 
 export type UsageRecord = {
@@ -9,432 +9,507 @@ export type UsageRecord = {
 };
 
 const DAY = 86400000;
-const MALAYSIA_OFFSET = 8 * 60 * 60 * 1000;
+
+const MALAYSIA_OFFSET =
+  8 * 60 * 60 * 1000;
+
+// ==========================================
+// MAIN ANALYSIS
+// ==========================================
 
 export function analyzeInhalerUsage(
   usage: UsageRecord[],
   now = Date.now()
 ) {
+
   const today = Math.floor(
     (now + MALAYSIA_OFFSET) / DAY
   );
 
   let last7Days = 0;
+
   let previous7Days = 0;
-  let nightUsage = 0;
+
   let last30Days = 0;
 
-  const dailyCounts = Array<number>(30).fill(0);
-  const nightCounts = Array<number>(30).fill(0);
+  const dailyCounts =
+    Array<number>(30).fill(0);
+
   const seen = new Set<number>();
 
+  // ========================================
+  // COUNT RECORDED PRESSES
+  // ========================================
+
   for (const item of usage) {
+
     if (!item.activation_detected) continue;
+
     if (!item.used_at) continue;
+
     if (seen.has(item.id)) continue;
 
-    const timestamp = Date.parse(item.used_at);
+    const timestamp =
+      Date.parse(item.used_at);
 
-    if (!Number.isFinite(timestamp)) continue;
+    if (!Number.isFinite(timestamp)) {
+      continue;
+    }
+
     if (timestamp > now) continue;
+
+    const localTime =
+      timestamp + MALAYSIA_OFFSET;
+
+    const usageDay =
+      Math.floor(localTime / DAY);
+
+    const daysAgo =
+      today - usageDay;
+
+    if (daysAgo < 0 || daysAgo >= 30) {
+      continue;
+    }
 
     seen.add(item.id);
 
-    const localTime = timestamp + MALAYSIA_OFFSET;
-
-    const usageDay = Math.floor(localTime / DAY);
-    const daysAgo = today - usageDay;
-
-    if (daysAgo < 0 || daysAgo >= 30) continue;
-
-    const hour = new Date(localTime).getUTCHours();
+    dailyCounts[daysAgo]++;
 
     last30Days++;
-    dailyCounts[daysAgo]++;
-    if (hour >= 22 || hour < 6) {
-  nightCounts[daysAgo]++;
-}
 
-    // LAST 7 DAYS
     if (daysAgo < 7) {
       last7Days++;
-
-      // NIGHT-TIME USAGE
-      if (hour >= 22 || hour < 6) {
-        nightUsage++;
-      }
     }
 
-    // PREVIOUS 7 DAYS
     if (daysAgo >= 7 && daysAgo < 14) {
       previous7Days++;
     }
+
   }
 
-  // ==========================================
+  // ========================================
+  // TODAY'S USE
+  // ========================================
+
+  const todayCount = dailyCounts[0];
+
+  // ========================================
   // DAILY AVERAGE
-  // ==========================================
+  // ========================================
 
   const dailyAverage = Number(
     (last7Days / 7).toFixed(2)
   );
 
-  // ==========================================
-  // WEEKLY TREND
-  // ==========================================
+  // ========================================
+  // WEEKLY COMPARISON
+  // ========================================
+
+  const difference =
+    last7Days - previous7Days;
 
   const percentageChange =
     previous7Days > 0
       ? Number(
           (
-            ((last7Days - previous7Days) /
-              previous7Days) *
-            100
+            (difference / previous7Days)
+            * 100
           ).toFixed(1)
         )
       : null;
 
-  let trend = "Insufficient baseline data";
+  let trend = "No comparison yet";
 
   if (previous7Days > 0) {
-    if (last7Days > previous7Days) {
+
+    if (difference > 0) {
       trend = "Increasing";
-    } else if (last7Days < previous7Days) {
+    } else if (difference < 0) {
       trend = "Decreasing";
     } else {
       trend = "Stable";
     }
+
   }
 
-  // ==========================================
-  // AUTOMATIC INSIGHTS
-  // ==========================================
+  // ========================================
+  // WEEKLY SUMMARY
+  // ========================================
+
+  const weeklySummary =
+    last7Days === 0 && previous7Days === 0
+
+      ? "No presses recorded"
+
+      : difference === 0
+
+      ? "No change"
+
+      : difference > 0
+
+      ? `${difference} more ${
+          difference === 1
+            ? "press"
+            : "presses"
+        }`
+
+      : `${Math.abs(difference)} fewer ${
+          Math.abs(difference) === 1
+            ? "press"
+            : "presses"
+        }`;
+
+  // ========================================
+  // AUTOMATIC USAGE SUMMARY
+  // ========================================
 
   const insights: string[] = [];
 
   insights.push(
-    `${last7Days} activations recorded in the last 7 days.`
+    `${last7Days} ${
+      last7Days === 1 ? "press" : "presses"
+    } recorded in the last 7 days.`
   );
 
-  if (percentageChange === null) {
+  if (last7Days === 0 && previous7Days === 0) {
+
     insights.push(
-      "No previous-week activations available for percentage comparison."
+      "No presses were recorded in the last 14 days."
     );
-  } else if (percentageChange > 0) {
+
+  } else if (difference > 0) {
+
     insights.push(
-      `Recorded activations increased by ${percentageChange}% compared with the previous 7 days.`
+      `${weeklySummary} than in the previous 7 days.`
     );
-  } else if (percentageChange < 0) {
+
+  } else if (difference < 0) {
+
     insights.push(
-      `Recorded activations decreased by ${Math.abs(percentageChange)}% compared with the previous 7 days.`
+      `${weeklySummary} than in the previous 7 days.`
     );
+
   } else {
+
     insights.push(
-      "The rounded percentage change is 0%."
+      "The same number of presses was recorded in both weeks."
     );
+
   }
 
-  if (nightUsage > 0) {
-    insights.push(
-      `${nightUsage} night-time activations recorded between 10 PM and 6 AM.`
-    );
-  } else {
-    insights.push(
-      "No night-time activations recorded in the last 7 days."
-    );
+  // ========================================
+  // ALERT TYPES
+  // ========================================
+
+  const patternAlerts: {
+    title: string;
+    message: string;
+    type: "info" | "attention";
+  }[] = [];
+
+  // ========================================
+  // PREVIOUS SEVEN DAYS
+  // ========================================
+
+  const previousDays =
+    dailyCounts.slice(1, 8);
+
+  const previousDailyAverage =
+    previousDays.reduce(
+      (sum, count) => sum + count,
+      0
+    ) / 7;
+
+  const activeBaselineDays =
+    previousDays.filter(
+      (count) => count > 0
+    ).length;
+
+  // ========================================
+  // WEEKLY INCREASE
+  // ========================================
+
+  if (
+    previous7Days > 0 &&
+    last7Days >= previous7Days * 1.5
+  ) {
+
+    patternAlerts.push({
+
+      title: "More Presses This Week",
+
+      message:
+        `${last7Days} presses were recorded ` +
+        `in the last 7 days, compared with ` +
+        `${previous7Days} in the previous 7 days.`,
+
+      type: "attention",
+
+    });
+
   }
-// ==========================================
-// UNUSUAL USAGE DETECTION
-// ==========================================
 
-const patternAlerts: {
-  title: string;
-  message: string;
-  type: "info" | "attention";
-}[] = [];
+  // ========================================
+  // DAILY INCREASE
+  // ========================================
 
-const todayCount = dailyCounts[0];
+  if (
+    activeBaselineDays >= 3 &&
+    todayCount >= previousDailyAverage * 2 &&
+    todayCount > Math.max(...previousDays)
+  ) {
 
-const previousDays = dailyCounts.slice(1, 8);
+    patternAlerts.push({
 
-const previousDailyAverage =
-  previousDays.reduce((sum, count) => sum + count, 0) / 7;
+      title: "More Presses Than Usual",
 
-const activeBaselineDays =
-  previousDays.filter((count) => count > 0).length;
+      message:
+        `${todayCount} presses were recorded today. ` +
+        `The previous 7-day average was ` +
+        `${previousDailyAverage.toFixed(1)} ` +
+        `presses per day.`,
 
-// ==========================================
-// WEEKLY INCREASE DETECTION
-// ==========================================
+      type: "attention",
 
-if (
-  previous7Days > 0 &&
-  last7Days >= previous7Days * 1.5
-) {
-  patternAlerts.push({
-    title: "Increased Weekly Activity",
-    message:
-      `Recorded activations increased from ` +
-      `${previous7Days} to ${last7Days} ` +
-      `compared with the previous 7 days.`,
-    type: "attention",
-  });
-}
+    });
 
-// ==========================================
-// NIGHT-TIME ACTIVITY
-// ==========================================
+  }
 
-if (nightUsage > 0) {
-  patternAlerts.push({
-    title: "Night-time Activity Detected",
-    message:
-      `${nightUsage} activations were recorded ` +
-      `between 10 PM and 6 AM in the last 7 days.`,
-    type: "info",
-  });
-}
+  // ========================================
+  // NOT ENOUGH RECORDS
+  // ========================================
 
-// ==========================================
-// DAILY SPIKE DETECTION
-// ==========================================
+  if (
+    previous7Days === 0 ||
+    activeBaselineDays < 3
+  ) {
 
-if (
-  activeBaselineDays >= 3 &&
-  todayCount >= previousDailyAverage * 2 &&
-  todayCount > Math.max(...previousDays)
-) {
-  patternAlerts.push({
-    title: "Higher Activity Today",
-    message:
-      `${todayCount} activations recorded today. ` +
-      `Your previous 7-day average was ` +
-      `${previousDailyAverage.toFixed(2)} per day.`,
-    type: "attention",
-  });
-}
+    patternAlerts.push({
 
-// ==========================================
-// INSUFFICIENT BASELINE
-// ==========================================
+      title: "Still Learning",
 
-if (previous7Days === 0 || activeBaselineDays < 3) {
-  patternAlerts.push({
-    title: "Building Your Usage Baseline",
-    message:
-      "More recorded activity is needed for " +
-      "some pattern comparisons.",
-    type: "info",
-  });
-}
-// ==========================================
-// PERSONALISED ANOMALY DETECTION
-// ==========================================
+      message:
+        "More records are needed to understand " +
+        "the usual usage pattern.",
 
-// Previous 28 days excluding today.
-// Only days with recorded activity are used.
-const history = dailyCounts
-  .slice(1, 29)
-  .filter(n => n > 0);
+      type: "info",
 
-const ready = history.length >= 7;
+    });
 
-// ==========================================
-// MEDIAN CALCULATION
-// ==========================================
+  }
 
-function median(values: number[]) {
-  const sorted = [...values].sort((a, b) => a - b);
+  // ========================================
+  // PERSONAL USAGE ANALYSIS
+  // ========================================
 
-  const mid = Math.floor(sorted.length / 2);
+  const history = dailyCounts
+    .slice(1, 29)
+    .filter((count) => count > 0);
 
-  return (
-    sorted[mid] +
-    sorted[Math.floor((sorted.length - 1) / 2)]
-  ) / 2;
-}
+  const ready = history.length >= 7;
 
-// ==========================================
-// PERSONAL BASELINE
-// ==========================================
+  // ========================================
+  // MEDIAN
+  // ========================================
 
-const typical = ready
-  ? median(history)
-  : null;
+  function median(values: number[]) {
 
-// ==========================================
-// MEDIAN ABSOLUTE DEVIATION
-// ==========================================
-
-const mad = typical === null
-  ? null
-  : median(
-      history.map(n => Math.abs(n - typical))
+    const sorted = [...values].sort(
+      (a, b) => a - b
     );
 
-// ==========================================
-// ADAPTIVE DETECTION THRESHOLD
-// ==========================================
+    const middle =
+      Math.floor(sorted.length / 2);
 
-const threshold =
-  typical === null || mad === null
-    ? null
-    : Math.ceil(
-        typical + Math.max(2, 3 * mad)
-      );
+    return (
+      sorted[middle] +
+      sorted[
+        Math.floor(
+          (sorted.length - 1) / 2
+        )
+      ]
+    ) / 2;
 
-const unusualToday =
-  threshold !== null &&
-  todayCount >= threshold;
+  }
 
-// ==========================================
-// NIGHT PATTERN ANALYSIS
-// ==========================================
+  // ========================================
+  // USUAL DAILY USE
+  // ========================================
 
-const nightDays = (start: number) =>
-  nightCounts
-    .slice(start, start + 7)
-    .filter(n => n > 0).length;
+  const typical =
+    ready
+      ? median(history)
+      : null;
 
-const recentNights = nightDays(0);
+  // ========================================
+  // CALCULATE NORMAL VARIATION
+  // ========================================
 
-const priorWeeks = [7, 14, 21];
+  const mad =
+    typical === null
 
-const nightReady = priorWeeks.every(start =>
-  dailyCounts
-    .slice(start, start + 7)
-    .filter(n => n > 0).length >= 2
-);
+      ? null
 
-const usualNights = nightReady
-  ? median(priorWeeks.map(nightDays))
-  : null;
+      : median(
+          history.map(
+            (count) =>
+              Math.abs(count - typical)
+          )
+        );
 
-const nightChange =
-  usualNights !== null &&
-  recentNights >= usualNights + 2;
+  // ========================================
+  // PERSONAL REVIEW LEVEL
+  // ========================================
 
-// ==========================================
-// PERSONALISED PATTERN STATUS
-// ==========================================
+  const threshold =
+    typical === null || mad === null
 
-const anomalyStatus = !ready
-  ? "Building Baseline"
-  : unusualToday
-  ? "Unusual Increase"
-  : "No Unusual Increase Detected";
+      ? null
 
-// ==========================================
-// AUTOMATIC PERSONALISED INSIGHTS
-// ==========================================
+      : Math.ceil(
+          typical + Math.max(2, 3 * mad)
+        );
 
-if (ready && typical !== null) {
-  insights.push(
-    `The personal baseline is ${typical} ` +
-    `activations per active day, based on ` +
-    `${history.length} active days in the ` +
-    `previous 28 days.`
+  const unusualToday =
+    threshold !== null &&
+    todayCount >= threshold;
+
+  // ========================================
+  // PERSONAL USAGE STATUS
+  // ========================================
+
+  const anomalyStatus =
+    !ready
+
+      ? "Still Learning"
+
+      : unusualToday
+
+      ? "Higher Than Usual"
+
+      : "No Unusual Increase Detected";
+
+  // ========================================
+  // PERSONAL SUMMARY
+  // ========================================
+
+  if (ready && typical !== null) {
+
+    insights.push(
+      `The usual daily count is ${typical} ` +
+      `presses on days with recorded use.`
+    );
+
+  }
+
+  if (unusualToday) {
+
+    patternAlerts.push({
+
+      title: "Higher than usual",
+
+      message:
+        `${todayCount} presses were recorded ` +
+        `today. The usual count is ${typical} ` +
+        `on days with recorded use.`,
+
+      type: "attention",
+
+    });
+
+    insights.push(
+      "Today's recorded use is higher than usual."
+    );
+
+  }
+
+  // ========================================
+  // LEARNING PROGRESS
+  // ========================================
+
+  const baselineProgress = Math.min(
+    100,
+    Math.round(
+      (history.length / 7) * 100
+    )
   );
-}
 
-if (unusualToday) {
-  patternAlerts.push({
-    title: "Unusual Personal Activity",
-    message:
-      `${todayCount} activations recorded today. ` +
-      `The usual active-day baseline is ${typical}. ` +
-      `The personalised detection threshold ` +
-      `is ${threshold} activations.`,
-    type: "attention",
-  });
+  if (!ready) {
 
-  insights.push(
-    "Today's recorded activity is above " +
-    "the personalised detection threshold " +
-    "or has reached it."
-  );
-}
+    insights.push(
+      "More records are needed to understand " +
+      "the usual daily usage."
+    );
 
-// ==========================================
-// NIGHT PATTERN CHANGE ALERT
-// ==========================================
+  }
 
-if (nightChange) {
-  patternAlerts.push({
-    title: "Night-time Pattern Change",
-    message:
-      `Night-time activity was recorded on ` +
-      `${recentNights} days in the last 7 days, ` +
-      `compared with a usual weekly median ` +
-      `of ${usualNights} days.`,
-    type: "attention",
-  });
+  // ========================================
+  // PERSONAL ANALYSIS RESULT
+  // ========================================
 
-  insights.push(
-    "An increase in night-time activity " +
-    "frequency has been detected."
-  );
-}
+  const personalAnalysis = {
 
-// ==========================================
-// BASELINE PROGRESS
-// ==========================================
+    baselineReady: ready,
 
-const baselineProgress = Math.min(
-  100,
-  Math.round((history.length / 7) * 100)
-);
+    baselineProgress,
 
-if (!ready) {
-  insights.push(
-    `Personal baseline progress: ` +
-    `${history.length} of 7 required active days.`
-  );
-}
+    activeDays: history.length,
 
-// ==========================================
-// PERSONALISED ANALYSIS RESULT
-// ==========================================
+    personalBaseline: typical,
 
-const personalAnalysis = {
-  baselineReady: ready,
-  baselineProgress,
-  activeDays: history.length,
-  personalBaseline: typical,
-  medianDeviation: mad,
-  adaptiveThreshold: threshold,
-  anomalyDetected: unusualToday,
-  anomalyStatus,
-  nightBaselineReady: nightReady,
-  recentNightDays: recentNights,
-  usualNightDays: usualNights,
-  nightPatternChanged: nightChange,
-};
- // ==========================================
-  // RETURN ANALYSIS
-  // ==========================================
+    medianDeviation: mad,
+
+    adaptiveThreshold: threshold,
+
+    anomalyDetected: unusualToday,
+
+    anomalyStatus,
+
+  };
+
+  // ========================================
+  // FINAL RESULT
+  // ========================================
 
   return {
+
     last7Days,
+
     previous7Days,
+
     last30Days,
+
     dailyAverage,
-    nightUsage,
-    percentageChange,
-    trend,
-    insights,
-    dailyCounts,
-    patternAlerts,
+
     todayCount,
+
     previousDailyAverage,
-    nightCounts,
+
+    percentageChange,
+
+    weeklySummary,
+
+    trend,
+
+    insights,
+
+    dailyCounts,
+
+    patternAlerts,
+
     personalAnalysis,
-    mlAnalysis: detectPatternML(usage, now),
+
+    mlAnalysis: detectPatternML(
+      usage,
+      now
+    ),
+
   };
+
 }
 
 // ==========================================
-// SIMS-CLOUD MACHINE LEARNING
+// SIMS-CLOUD ARTIFICIAL INTELLIGENCE
 // ISOLATION FOREST
 // ==========================================
 
@@ -443,9 +518,9 @@ export function detectPatternML(
   now = Date.now()
 ) {
 
-  // ==========================================
-  // PREPARE HISTORICAL DATA
-  // ==========================================
+  // ========================================
+  // PREPARE HISTORY
+  // ========================================
 
   const days = Array.from(
     { length: 29 },
@@ -454,71 +529,94 @@ export function detectPatternML(
 
   const seen = new Set<number>();
 
-  const local = now + MALAYSIA_OFFSET;
+  const local =
+    now + MALAYSIA_OFFSET;
 
-  for (const r of usage) {
+  for (const record of usage) {
 
     if (
-      !r.activation_detected ||
-      !r.used_at ||
-      seen.has(r.id)
-    ) continue;
+      !record.activation_detected ||
+      !record.used_at ||
+      seen.has(record.id)
+    ) {
+      continue;
+    }
 
-    const t =
-      Date.parse(r.used_at) + MALAYSIA_OFFSET;
+    const timestamp =
+      Date.parse(record.used_at) +
+      MALAYSIA_OFFSET;
+
+    if (!Number.isFinite(timestamp)) {
+      continue;
+    }
 
     const age =
       Math.floor(local / DAY) -
-      Math.floor(t / DAY);
+      Math.floor(timestamp / DAY);
 
-    // Compare equivalent time periods
+    // Compare equivalent periods of each day
+
     if (
-      !Number.isFinite(t) ||
       age < 0 ||
       age > 28 ||
-      t % DAY > local % DAY
-    ) continue;
+      timestamp % DAY > local % DAY
+    ) {
+      continue;
+    }
 
-    seen.add(r.id);
+    seen.add(record.id);
 
-    days[age].push((t % DAY) / 60000);
+    days[age].push(
+      (timestamp % DAY) / 60000
+    );
+
   }
 
-  // ==========================================
-  // FEATURE EXTRACTION
-  // ==========================================
+  // ========================================
+  // AI FEATURES
+  // ========================================
 
   function features(times: number[]) {
 
     times.sort((a, b) => a - b);
 
-    let close = 0;
+    let closePresses = 0;
 
-    for (let i = 1; i < times.length; i++) {
+    for (
+      let i = 1;
+      i < times.length;
+      i++
+    ) {
 
-      if (times[i] - times[i - 1] <= 15) {
-        close++;
+      if (
+        times[i] - times[i - 1] <= 15
+      ) {
+        closePresses++;
       }
+
     }
 
     return [
+
+      // Number of recorded presses
+
       times.length,
 
-      times.filter(
-        t => t < 360 || t >= 1320
-      ).length,
+      // Consecutive presses within 15 minutes
 
-      close,
+      closePresses,
+
     ];
+
   }
 
-  // ==========================================
-  // TRAINING DATA
-  // ==========================================
+  // ========================================
+  // TRAINING RECORDS
+  // ========================================
 
   const rows = days
     .slice(1)
-    .filter(d => d.length)
+    .filter((day) => day.length > 0)
     .map(features);
 
   const n = rows.length;
@@ -526,36 +624,52 @@ export function detectPatternML(
   const x = features(days[0]);
 
   const pending = (status: string) => ({
+
     status,
+
     n,
+
     score: null,
+
   });
 
-  // ==========================================
-  // CHECK DATA READINESS
-  // ==========================================
+  // ========================================
+  // CHECK DATA AVAILABILITY
+  // ========================================
 
   if (n < 14) {
-    return pending("Building ML baseline");
+
+    return pending(
+      "Building ML baseline"
+    );
+
   }
 
   if (!x[0]) {
-    return pending("No activity today");
+
+    return pending(
+      "No activity today"
+    );
+
   }
 
   if (
     new Set(
-      rows.map(r => r.join(","))
+      rows.map(
+        (row) => row.join(",")
+      )
     ).size < 3
   ) {
+
     return pending(
       "Insufficient pattern variety"
     );
+
   }
 
-  // ==========================================
+  // ========================================
   // REPRODUCIBLE RANDOM GENERATOR
-  // ==========================================
+  // ========================================
 
   let seed = 42;
 
@@ -567,21 +681,24 @@ export function detectPatternML(
     ) >>> 0;
 
     return seed / 4294967296;
+
   }
 
-  // ==========================================
+  // ========================================
   // EXPECTED PATH LENGTH
-  // ==========================================
+  // ========================================
 
   const c = [0, 0];
 
   for (let i = 2; i <= n; i++) {
+
     c[i] = c[i - 1] + 2 / i;
+
   }
 
-  // ==========================================
-  // ISOLATION TREE
-  // ==========================================
+  // ========================================
+  // BUILD ISOLATION TREES
+  // ========================================
 
   function path(
     data: number[][],
@@ -594,63 +711,106 @@ export function detectPatternML(
       m <= 1 ||
       depth >= Math.ceil(Math.log2(n))
     ) {
+
       return depth + c[m];
+
     }
 
-    const cols = [0, 1, 2].filter(
-      j => data.some(
-        r => r[j] !== data[0][j]
-      )
+    // Two features only
+
+    const columns = [0, 1].filter(
+      (column) =>
+        data.some(
+          (row) =>
+            row[column] !== data[0][column]
+        )
     );
 
-    if (!cols.length) {
+    if (columns.length === 0) {
+
       return depth + c[m];
+
     }
 
-    const j = cols[
-      Math.floor(random() * cols.length)
-    ];
+    const selectedColumn =
+      columns[
+        Math.floor(
+          random() * columns.length
+        )
+      ];
 
-    const v = data.map(r => r[j]);
+    const values =
+      data.map(
+        (row) => row[selectedColumn]
+      );
 
-    const low = Math.min(...v);
+    const minimum =
+      Math.min(...values);
+
+    const maximum =
+      Math.max(...values);
 
     const cut =
-      low +
-      random() * (Math.max(...v) - low);
+      minimum +
+      random() * (maximum - minimum);
 
     return path(
+
       data.filter(
-        r => (r[j] <= cut) === (x[j] <= cut)
+        (row) =>
+          (row[selectedColumn] <= cut) ===
+          (x[selectedColumn] <= cut)
       ),
+
       depth + 1
+
     );
+
   }
 
-  // ==========================================
-  // ISOLATION FOREST - 128 TREES
-  // ==========================================
+  // ========================================
+  // ISOLATION FOREST
+  // ========================================
+
+  const numberOfTrees = 128;
 
   let total = 0;
 
-  for (let i = 0; i < 128; i++) {
+  for (
+    let i = 0;
+    i < numberOfTrees;
+    i++
+  ) {
+
     total += path(rows, 0);
+
   }
 
-  // ==========================================
-  // ANOMALY SCORE
-  // ==========================================
+  // ========================================
+  // INTERNAL AI SCORE
+  // ========================================
 
   const score =
-    2 ** (-total / (128 * c[n]));
+    2 ** (
+      -total /
+      (numberOfTrees * c[n])
+    );
+
+  // ========================================
+  // AI RESULT
+  // ========================================
 
   return {
+
     n,
+
     score,
 
     status:
       score >= 0.62
         ? "Unusual pattern"
         : "No ML flag",
+
   };
+
 }

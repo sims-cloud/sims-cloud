@@ -37,15 +37,13 @@ type Usage = {
 };
 
 type AlertType =
+  | "unusual_usage"
   | "high_usage"
   | "low_dose"
   | "low_battery"
   | "offline"
   | "weekly_increase"
-  | "daily_spike"
-  | "night_usage"
-  | "anomaly_detection"
-  | "night_pattern_change";
+  | "daily_spike";
 
 type Severity =
   | "priority"
@@ -67,11 +65,15 @@ type AlertItem = {
 // SETTINGS
 // ==========================================
 
-const DEVICE_OFFLINE_AFTER = 8000;
-
 const DAY = 86400000;
 
-const MALAYSIA_OFFSET = 8 * 60 * 60 * 1000;
+const OFFSET = 8 * 60 * 60 * 1000;
+
+const DEVICE_OFFLINE_AFTER = 8000;
+
+// ==========================================
+// ALERT CATEGORIES
+// ==========================================
 
 const alertCategories: {
   type: AlertType;
@@ -79,64 +81,60 @@ const alertCategories: {
   icon: string;
   color: string;
 }[] = [
- {
-    type: "anomaly_detection",
-    title: "Anomaly Detection",
-    icon: "✧",
-    color: "text-purple-400",
-  },
+
   {
-    type: "night_pattern_change",
-    title: "Night Pattern Change",
-    icon: "☾",
+    type: "unusual_usage",
+    title: "Unusual Usage",
+    icon: "✦",
     color: "text-violet-400",
   },
+
   {
     type: "high_usage",
-    title: "High Usage",
+    title: "Frequent Use Today",
     icon: "!",
     color: "text-red-400",
   },
+
   {
-    type: "low_battery",
-    title: "Low Battery",
-    icon: "▣",
-    color: "text-red-400",
+    type: "daily_spike",
+    title: "More Presses Than Usual",
+    icon: "↑",
+    color: "text-amber-400",
   },
+
+  {
+    type: "weekly_increase",
+    title: "More Presses This Week",
+    icon: "↗",
+    color: "text-orange-400",
+  },
+
   {
     type: "low_dose",
     title: "Low Doses",
     icon: "↓",
     color: "text-amber-400",
   },
+
   {
-    type: "weekly_increase",
-    title: "Weekly Increase",
-    icon: "↗",
-    color: "text-orange-400",
+    type: "low_battery",
+    title: "Low Battery",
+    icon: "▣",
+    color: "text-red-400",
   },
-  {
-    type: "daily_spike",
-    title: "Daily Spike",
-    icon: "↑",
-    color: "text-orange-400",
-  },
-  {
-    type: "night_usage",
-    title: "Night Activity",
-    icon: "☾",
-    color: "text-violet-400",
-  },
+
   {
     type: "offline",
     title: "Device Offline",
     icon: "×",
     color: "text-slate-400",
   },
+
 ];
 
 // ==========================================
-// LOAD ACTIVITY RECORDS
+// LOAD 30 DAYS OF ACTIVITY
 // ==========================================
 
 async function loadActivityRecords(
@@ -149,16 +147,17 @@ async function loadActivityRecords(
   }
 
   const startTime =
-    Math.floor(
-      (now + MALAYSIA_OFFSET) / DAY
-    ) * DAY
-    - MALAYSIA_OFFSET
+    Math.floor((now + OFFSET) / DAY) * DAY
+    - OFFSET
     - 29 * DAY;
 
   const records: Usage[] = [];
 
-  // Load patients in smaller groups
-  for (let i = 0; i < patientIds.length; i += 40) {
+  for (
+    let i = 0;
+    i < patientIds.length;
+    i += 40
+  ) {
 
     const batch = patientIds.slice(i, i + 40);
 
@@ -241,6 +240,9 @@ export default function DoctorAlertsPage() {
   const [currentTime, setCurrentTime] =
     useState(Date.now());
 
+  const [analysisTime, setAnalysisTime] =
+    useState(Date.now());
+
   const [search, setSearch] =
     useState("");
 
@@ -250,14 +252,16 @@ export default function DoctorAlertsPage() {
   const [refreshKey, setRefreshKey] =
     useState(0);
 
-  const [realtimeConnected, setRealtimeConnected] =
-    useState(false);
+  const [
+    realtimeConnected,
+    setRealtimeConnected,
+  ] = useState(false);
 
   const [lastUpdated, setLastUpdated] =
     useState<number | null>(null);
 
   // ==========================================
-  // REALTIME CLOCK
+  // CLOCK
   // ==========================================
 
   useEffect(() => {
@@ -271,11 +275,11 @@ export default function DoctorAlertsPage() {
   }, []);
 
   const analysisDay = Math.floor(
-    (currentTime + MALAYSIA_OFFSET) / DAY
+    (currentTime + OFFSET) / DAY
   );
 
   // ==========================================
-  // LOAD DASHBOARD + REALTIME
+  // LOAD PATIENTS AND REALTIME DATA
   // ==========================================
 
   useEffect(() => {
@@ -289,14 +293,16 @@ export default function DoctorAlertsPage() {
     let patientIds: string[] = [];
 
     let channel:
-      ReturnType<typeof supabase.channel> | null = null;
+      ReturnType<typeof supabase.channel>
+      | null = null;
 
     let refreshTimer:
-      ReturnType<typeof setTimeout> | undefined;
+      ReturnType<typeof setTimeout>
+      | undefined;
 
-    // ==========================================
-    // LOAD ASSIGNED PATIENT INFORMATION
-    // ==========================================
+    // ========================================
+    // LOAD DASHBOARD
+    // ========================================
 
     async function loadDashboard() {
 
@@ -311,45 +317,43 @@ export default function DoctorAlertsPage() {
 
       try {
 
-        // GET ASSIGNMENTS
+        // GET ASSIGNED PATIENTS
 
-        const assignmentIds = new Set<string>();
+        const assignmentIds =
+          new Set<string>();
 
         let assignmentOffset = 0;
 
         while (true) {
 
-          const {
-            data: assignments,
-            error: assignmentError,
-          } = await supabase
-            .from("doctor_patients")
-            .select("patient_id")
-            .eq("doctor_id", doctorId)
-            .order("patient_id", {
-              ascending: true,
-            })
-            .range(
-              assignmentOffset,
-              assignmentOffset + 499
-            );
+          const { data, error } =
+            await supabase
+              .from("doctor_patients")
+              .select("patient_id")
+              .eq("doctor_id", doctorId)
+              .order("patient_id", {
+                ascending: true,
+              })
+              .range(
+                assignmentOffset,
+                assignmentOffset + 499
+              );
 
-          if (assignmentError) {
-            throw assignmentError;
-          }
+          if (error) throw error;
 
-          if (!assignments?.length) break;
+          if (!data?.length) break;
 
-          assignments.forEach((item) => {
+          data.forEach((item) => {
             assignmentIds.add(item.patient_id);
           });
 
-          assignmentOffset += assignments.length;
+          assignmentOffset += data.length;
 
           if (!active) return;
         }
 
-        const ids = Array.from(assignmentIds);
+        const ids =
+          Array.from(assignmentIds);
 
         if (!active) return;
 
@@ -366,12 +370,17 @@ export default function DoctorAlertsPage() {
           return;
         }
 
-        // GET PATIENTS AND DEVICES
-
         const patientRecords: Patient[] = [];
+
         const deviceRecords: Device[] = [];
 
-        for (let i = 0; i < ids.length; i += 40) {
+        // GET PATIENT PROFILES AND DEVICES
+
+        for (
+          let i = 0;
+          i < ids.length;
+          i += 40
+        ) {
 
           const batch = ids.slice(i, i + 40);
 
@@ -388,7 +397,9 @@ export default function DoctorAlertsPage() {
             throw patientError;
           }
 
-          patientRecords.push(...(patientData || []));
+          patientRecords.push(
+            ...(patientData || [])
+          );
 
           let deviceOffset = 0;
 
@@ -403,7 +414,9 @@ export default function DoctorAlertsPage() {
                 "id, patient_id, device_code, device_name, remaining_doses, total_doses, status, last_sync, battery_percentage, battery_updated_at"
               )
               .in("patient_id", batch)
-              .order("id", { ascending: true })
+              .order("id", {
+                ascending: true,
+              })
               .range(
                 deviceOffset,
                 deviceOffset + 499
@@ -425,16 +438,15 @@ export default function DoctorAlertsPage() {
 
         if (!active) return;
 
-        const visibleIds = patientRecords.map(
-          (patient) => patient.id
-        );
+        const visibleIds =
+          patientRecords.map((patient) => patient.id);
 
-        // GET LAST 30 DAYS
+        const now = Date.now();
 
         const usageRecords =
           await loadActivityRecords(
             visibleIds,
-            Date.now()
+            now
           );
 
         if (!active) return;
@@ -451,6 +463,8 @@ export default function DoctorAlertsPage() {
 
         setUsage(usageRecords);
 
+        setAnalysisTime(now);
+
         setLastUpdated(Date.now());
 
         setMessage("");
@@ -461,8 +475,10 @@ export default function DoctorAlertsPage() {
 
         if (active) {
 
+          patientIds = [];
+
           setMessage(
-            "Unable to load the latest patient alerts. Please refresh."
+            "Unable to load patient alerts. Please refresh."
           );
 
           setPatients([]);
@@ -482,12 +498,13 @@ export default function DoctorAlertsPage() {
           queued = false;
           void loadDashboard();
         }
+
       }
     }
 
-    // ==========================================
-    // CONTROL FREQUENT REFRESHES
-    // ==========================================
+    // ========================================
+    // REFRESH CONTROL
+    // ========================================
 
     function scheduleRefresh() {
 
@@ -500,11 +517,12 @@ export default function DoctorAlertsPage() {
         void loadDashboard();
 
       }, 500);
+
     }
 
-    // ==========================================
-    // VERIFY DOCTOR ACCOUNT
-    // ==========================================
+    // ========================================
+    // VERIFY DOCTOR
+    // ========================================
 
     async function setupAlerts() {
 
@@ -512,6 +530,7 @@ export default function DoctorAlertsPage() {
 
         setLoading(true);
         setMessage("");
+        setRealtimeConnected(false);
 
         const {
           data: { user },
@@ -538,7 +557,7 @@ export default function DoctorAlertsPage() {
         if (doctorError || !doctorProfile) {
 
           setMessage(
-            "Unable to verify doctor account."
+            "Unable to verify your account."
           );
 
           setLoading(false);
@@ -563,14 +582,14 @@ export default function DoctorAlertsPage() {
 
         if (!active) return;
 
-        // ==========================================
+        // ====================================
         // SUPABASE REALTIME
-        // ==========================================
+        // ====================================
 
         channel = supabase
           .channel(`doctor-alerts-${doctorId}`)
 
-          // NEW USAGE
+          // NEW INHALER PRESS
 
           .on(
             "postgres_changes",
@@ -579,6 +598,7 @@ export default function DoctorAlertsPage() {
               schema: "public",
               table: "inhaler_usage",
             },
+
             (payload) => {
 
               const newUsage =
@@ -604,11 +624,15 @@ export default function DoctorAlertsPage() {
                 if (exists) return previous;
 
                 return [newUsage, ...previous];
+
               });
+
+              setAnalysisTime(Date.now());
 
               setLastUpdated(Date.now());
 
               if (busy) queued = true;
+
             }
           )
 
@@ -621,15 +645,8 @@ export default function DoctorAlertsPage() {
               schema: "public",
               table: "inhaler_usage",
             },
-            (payload) => {
-
-              if (
-                patientIds.includes(
-                  payload.new.patient_id
-                )
-              ) {
-                scheduleRefresh();
-              }
+            () => {
+              scheduleRefresh();
             }
           )
 
@@ -642,6 +659,7 @@ export default function DoctorAlertsPage() {
               schema: "public",
               table: "devices",
             },
+
             (payload) => {
 
               if (!active) return;
@@ -684,9 +702,13 @@ export default function DoctorAlertsPage() {
                     ? { ...item, ...updatedDevice }
                     : item
                 );
+
               });
 
               setLastUpdated(Date.now());
+
+              if (busy) queued = true;
+
             }
           )
 
@@ -699,6 +721,7 @@ export default function DoctorAlertsPage() {
               schema: "public",
               table: "devices",
             },
+
             (payload) => {
 
               if (
@@ -708,10 +731,11 @@ export default function DoctorAlertsPage() {
               ) {
                 scheduleRefresh();
               }
+
             }
           )
 
-          // ASSIGNMENT CHANGES
+          // PATIENT ASSIGNMENT CHANGES
 
           .on(
             "postgres_changes",
@@ -720,6 +744,7 @@ export default function DoctorAlertsPage() {
               schema: "public",
               table: "doctor_patients",
             },
+
             () => {
               scheduleRefresh();
             }
@@ -736,6 +761,7 @@ export default function DoctorAlertsPage() {
             if (status === "SUBSCRIBED") {
               scheduleRefresh();
             }
+
           });
 
       } catch (error) {
@@ -745,17 +771,18 @@ export default function DoctorAlertsPage() {
         if (active) {
 
           setMessage(
-            "Unable to initialise alerts."
+            "Unable to start patient alerts."
           );
 
           setLoading(false);
         }
+
       }
     }
 
     void setupAlerts();
 
-    // FALLBACK REFRESH
+    // AUTOMATIC REFRESH EVERY MINUTE
 
     const periodicRefresh = setInterval(() => {
 
@@ -778,6 +805,8 @@ export default function DoctorAlertsPage() {
       handleFocus
     );
 
+    // ACCOUNT CHANGES
+
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(
@@ -797,12 +826,11 @@ export default function DoctorAlertsPage() {
 
           router.replace("/login");
         }
+
       }
     );
 
-    // ==========================================
     // CLEANUP
-    // ==========================================
 
     return () => {
 
@@ -824,12 +852,13 @@ export default function DoctorAlertsPage() {
       if (channel) {
         void supabase.removeChannel(channel);
       }
+
     };
 
   }, [router, refreshKey, analysisDay]);
 
   // ==========================================
-  // GROUP USAGE BY DEVICE
+  // GROUP RECORDS BY DEVICE
   // ==========================================
 
   const usageByDevice = useMemo(() => {
@@ -839,7 +868,10 @@ export default function DoctorAlertsPage() {
     for (const item of usage) {
 
       const key =
-        `${item.patient_id}-${item.device_id}`;
+        JSON.stringify([
+          item.patient_id,
+          item.device_id,
+        ]);
 
       const existing = grouped.get(key);
 
@@ -848,6 +880,7 @@ export default function DoctorAlertsPage() {
       } else {
         grouped.set(key, [item]);
       }
+
     }
 
     return grouped;
@@ -855,7 +888,7 @@ export default function DoctorAlertsPage() {
   }, [usage]);
 
   // ==========================================
-  // SMART ANALYSIS
+  // AI ANALYSIS
   // ==========================================
 
   const analysisByDevice = useMemo(() => {
@@ -865,23 +898,24 @@ export default function DoctorAlertsPage() {
       ReturnType<typeof analyzeInhalerUsage>
     >();
 
-    const now = Date.now();
-
     usageByDevice.forEach((records, key) => {
 
       analyses.set(
         key,
-        analyzeInhalerUsage(records, now)
+        analyzeInhalerUsage(
+          records,
+          analysisTime
+        )
       );
 
     });
 
     return analyses;
 
-  }, [usageByDevice, analysisDay]);
+  }, [usageByDevice, analysisTime]);
 
   // ==========================================
-  // BUILD ALERTS
+  // GENERATE ALERTS
   // ==========================================
 
   const alerts = useMemo<AlertItem[]>(() => {
@@ -902,24 +936,24 @@ export default function DoctorAlertsPage() {
 
       if (!patient) continue;
 
-      const patientName =
-        patient.full_name || "Unknown Patient";
-
       const base = {
         patientId: patient.id,
-        patientName,
+        patientName:
+          patient.full_name || "Unknown Patient",
         deviceCode: device.device_code,
       };
 
-      const key =
-        `${patient.id}-${device.id}`;
+      const key = JSON.stringify([
+        patient.id,
+        device.id,
+      ]);
 
       const analysis =
         analysisByDevice.get(key);
 
-      // ==========================================
-      // 1. HIGH USAGE
-      // ==========================================
+      // ======================================
+      // 1. FREQUENT USE TODAY
+      // ======================================
 
       if (analysis && analysis.todayCount >= 4) {
 
@@ -931,22 +965,25 @@ export default function DoctorAlertsPage() {
 
           type: "high_usage",
 
-          title: "High Usage Review",
+          title: "Frequent Use Today",
 
           description:
-            `${analysis.todayCount} activations ` +
-            `recorded today. The prototype ` +
-            `review threshold is 4.`,
+            `${analysis.todayCount} inhaler presses ` +
+            `were recorded today. This prototype ` +
+            `flags 4 or more presses for review.`,
 
           severity: "priority",
+
         });
+
       }
 
-      // ==========================================
+      // ======================================
       // 2. LOW BATTERY
-      // ==========================================
+      // ======================================
 
-      const battery = device.battery_percentage;
+      const battery =
+        device.battery_percentage;
 
       if (
         battery !== null &&
@@ -966,23 +1003,24 @@ export default function DoctorAlertsPage() {
           title: "Low Battery",
 
           description:
-            `Last recorded battery level was ` +
-            `${battery}%. Last updated: ` +
-            formatDateTime(
+            `The last battery reading was ` +
+            `${battery}%. Updated on ` +
+            `${formatDateTime(
               device.battery_updated_at
-            ) +
-            ".",
+            )}.`,
 
           severity:
             battery <= 10
               ? "priority"
               : "warning",
+
         });
+
       }
 
-      // ==========================================
-      // 3. LOW REMAINING DOSES
-      // ==========================================
+      // ======================================
+      // 3. LOW DOSES
+      // ======================================
 
       if (
         Number.isFinite(device.remaining_doses) &&
@@ -997,23 +1035,24 @@ export default function DoctorAlertsPage() {
 
           type: "low_dose",
 
-          title: "Low Remaining Doses",
+          title: "Low Doses",
 
           description:
-            `${device.remaining_doses} of ` +
-            `${device.total_doses} estimated ` +
-            `doses remaining.`,
+            `An estimated ${device.remaining_doses} ` +
+            `of ${device.total_doses} doses remain.`,
 
           severity:
             device.remaining_doses <= 10
               ? "priority"
               : "warning",
+
         });
+
       }
 
-      // ==========================================
+      // ======================================
       // 4. WEEKLY INCREASE
-      // ==========================================
+      // ======================================
 
       if (
         analysis &&
@@ -1021,6 +1060,10 @@ export default function DoctorAlertsPage() {
         analysis.last7Days >=
           analysis.previous7Days * 1.5
       ) {
+
+        const difference =
+          analysis.last7Days -
+          analysis.previous7Days;
 
         result.push({
 
@@ -1030,225 +1073,160 @@ export default function DoctorAlertsPage() {
 
           type: "weekly_increase",
 
-          title: "Increased Weekly Activity",
+          title: "More Presses This Week",
 
           description:
-            `Recorded activations increased ` +
-            `from ${analysis.previous7Days} ` +
-            `to ${analysis.last7Days} ` +
-            `(+${analysis.percentageChange}%).`,
+            `${analysis.last7Days} presses were ` +
+            `recorded in the last 7 days, compared ` +
+            `with ${analysis.previous7Days} in the ` +
+            `previous 7 days. That is ${difference} ` +
+            `more ${difference === 1
+              ? "press"
+              : "presses"}.`,
 
           severity: "warning",
+
         });
-      }
-// ==========================================
-// PERSONALISED ANOMALY DETECTION
-// ==========================================
 
-const personal = analysis?.personalAnalysis;
-// ==========================================
-// COMBINED ANOMALY DETECTION
-// STATISTICAL + MACHINE LEARNING
-// ==========================================
-
-
-const ml = analysis?.mlAnalysis;
-
-// Statistical anomaly detection
-const statisticalDetected =
-  personal?.baselineReady === true &&
-  personal.anomalyDetected === true;
-
-// Machine learning anomaly detection
-const mlDetected =
-  ml?.score != null &&
-  ml.status === "Unusual pattern";
-
-// ==========================================
-// GENERATE COMBINED ALERT
-// ==========================================
-
-if (
-  analysis &&
-  (statisticalDetected || mlDetected)
-) {
-
-  let anomalyTitle = "";
-  let anomalyDescription = "";
-
-  // BOTH METHODS DETECTED
-  if (
-    statisticalDetected &&
-    mlDetected &&
-    personal &&
-    ml &&
-    ml.score !== null
-  ) {
-
-    anomalyTitle =
-      "Anomaly Detection — Both Detected";
-
-    anomalyDescription =
-      `Both statistical analysis and machine learning ` +
-      `have detected unusual recorded activity. ` +
-      `${analysis.todayCount} activations recorded today. ` +
-      `Personal baseline: ${personal.personalBaseline}. ` +
-      `Adaptive threshold: ${personal.adaptiveThreshold}. ` +
-      `ML anomaly score: ${ml.score.toFixed(3)}. ` +
-      `Review the patient's recorded activity.`;
-
-  }
-
-  // MACHINE LEARNING ONLY
-  else if (
-    mlDetected &&
-    ml &&
-    ml.score !== null
-  ) {
-
-    anomalyTitle =
-      "Anomaly Detection — ML Anomaly";
-
-    anomalyDescription =
-      `Isolation Forest detected an unusual ` +
-      `activity pattern. ` +
-      `Anomaly score: ${ml.score.toFixed(3)}. ` +
-      `Analysis based on ${ml.n} eligible ` +
-      `historical days. ` +
-      `Review the patient's recorded activity.`;
-
-  }
-
-  // STATISTICAL ONLY
-  else if (
-    statisticalDetected &&
-    personal
-  ) {
-
-    anomalyTitle =
-      "Anomaly Detection — Statistical Anomaly";
-
-    anomalyDescription =
-      `${analysis.todayCount} activations recorded today. ` +
-      `Personal baseline: ${personal.personalBaseline} ` +
-      `activations per active day. ` +
-      `Adaptive threshold: ${personal.adaptiveThreshold}. ` +
-      `An unusual increase has been detected.`;
-
-  }
-
-  // CREATE ONE ALERT PER DEVICE
-  result.push({
-    ...base,
-
-    id: `anomaly-${device.id}`,
-
-    type: "anomaly_detection",
-
-    title: anomalyTitle,
-
-    description: anomalyDescription,
-
-    severity: "warning",
-  });
-}
-
-// ==========================================
-// NIGHT PATTERN CHANGE DETECTION
-// ==========================================
-
-if (
-  personal?.nightBaselineReady &&
-  personal.nightPatternChanged
-) {
-  result.push({
-    ...base,
-
-    id: `night-change-${device.id}`,
-
-    type: "night_pattern_change",
-
-    title: "Night-time Pattern Change",
-
-    description:
-      `Night-time activity was recorded on ` +
-      `${personal.recentNightDays} days ` +
-      `in the last 7 days, compared with ` +
-      `the patient's usual weekly median of ` +
-      `${personal.usualNightDays} days.`,
-
-    severity: "warning",
-  });
-}
-      // ==========================================
-      // 5. UNUSUAL DAILY ACTIVITY
-      // ==========================================
-
-      const dailySpike =
-        analysis?.patternAlerts.some(
-          (alert) =>
-            alert.title ===
-            "Higher Activity Today"
-        );
-
-      if (analysis && dailySpike) {
-
-        result.push({
-
-          ...base,
-
-          id: `spike-${device.id}`,
-
-          type: "daily_spike",
-
-          title: "Unusual Daily Activity",
-
-          description:
-            `${analysis.todayCount} activations ` +
-            `recorded today compared with ` +
-            `a previous 7-day average of ` +
-            `${analysis.previousDailyAverage.toFixed(2)}.`,
-
-          severity: "warning",
-        });
       }
 
-      // ==========================================
-      // 6. NIGHT-TIME USAGE
-      // ==========================================
+      // ======================================
+      // 5. AI AND PERSONAL USAGE CHECK
+      // ======================================
 
-      if (analysis && analysis.nightUsage > 0) {
+      if (analysis) {
 
-        const count = analysis.nightUsage;
+        const personal =
+          analysis.personalAnalysis;
 
-        result.push({
+        const ai =
+          analysis.mlAnalysis;
 
-          ...base,
+        const higherThanUsual =
+          personal.baselineReady &&
+          personal.anomalyDetected;
 
-          id: `night-${device.id}`,
+        const unusualPattern =
+          ai.score !== null &&
+          ai.status === "Unusual pattern";
 
-          type: "night_usage",
+        if (
+          higherThanUsual ||
+          unusualPattern
+        ) {
 
-          title: "Night-time Activity",
+          let description = "";
 
-          description:
-            `${count} activation${count === 1 ? "" : "s"} ` +
-            `recorded between 10 PM and 6 AM ` +
-            `during the last 7 days.`,
+          if (
+            higherThanUsual &&
+            unusualPattern
+          ) {
 
-          severity: "information",
-        });
+            description =
+              `${analysis.todayCount} presses were ` +
+              `recorded today. The usual count is ` +
+              `${personal.personalBaseline} on days ` +
+              `with recorded use. AI also found an ` +
+              `unusual pattern in the records.`;
+
+          } else if (unusualPattern) {
+
+            description =
+              `AI found a change in the number ` +
+              `of presses or how close together ` +
+              `they were. Check the patient's ` +
+              `usage history.`;
+
+          } else {
+
+            description =
+              `${analysis.todayCount} presses were ` +
+              `recorded today, compared with a usual ` +
+              `count of ${personal.personalBaseline} ` +
+              `on days with recorded use.`;
+
+          }
+
+          result.push({
+
+            ...base,
+
+            id: `unusual-${device.id}`,
+
+            type: "unusual_usage",
+
+            title: "Unusual Usage",
+
+            description,
+
+            severity: "warning",
+
+          });
+
+        }
+
+        // ====================================
+        // 6. MORE PRESSES THAN USUAL
+        // ====================================
+
+        const previousDays =
+          analysis.dailyCounts.slice(1, 8);
+
+        const daysWithUsage =
+          previousDays.filter(
+            (count) => count > 0
+          ).length;
+
+        const dailyAverage =
+          previousDays.reduce(
+            (sum, count) => sum + count,
+            0
+          ) / 7;
+
+        const dailySpike =
+          daysWithUsage >= 3 &&
+          analysis.todayCount >=
+            dailyAverage * 2 &&
+          analysis.todayCount >
+            Math.max(...previousDays);
+
+        if (dailySpike) {
+
+          result.push({
+
+            ...base,
+
+            id: `daily-${device.id}`,
+
+            type: "daily_spike",
+
+            title: "More Presses Than Usual",
+
+            description:
+              `${analysis.todayCount} presses were ` +
+              `recorded today. The average during ` +
+              `the previous 7 days was ` +
+              `${dailyAverage.toFixed(1)} presses ` +
+              `per day.`,
+
+            severity: "warning",
+
+          });
+
+        }
+
       }
 
-      // ==========================================
+      // ======================================
       // 7. DEVICE OFFLINE
-      // ==========================================
+      // ======================================
 
       const lastSync = device.last_sync
-        ? new Date(device.last_sync).getTime()
+        ? Date.parse(device.last_sync)
         : NaN;
 
-      const age = currentTime - lastSync;
+      const age =
+        currentTime - lastSync;
 
       const isOnline =
         Number.isFinite(lastSync) &&
@@ -1267,20 +1245,24 @@ if (
 
           title: "Device Offline",
 
-          description: device.last_sync
-            ? `No recent heartbeat. Last sync: ` +
-              `${formatDateTime(device.last_sync)}. ` +
-              `The device may be sleeping.`
-            : "No device heartbeat has been recorded.",
+          description:
+            device.last_sync
+              ? `Last connected on ` +
+                `${formatDateTime(device.last_sync)}. ` +
+                `The device may be in power-saving mode.`
+              : "No connection has been recorded yet.",
 
           severity: "information",
+
         });
+
       }
+
     }
 
-    // ==========================================
-    // SORT ALERTS BY PRIORITY
-    // ==========================================
+    // ========================================
+    // SORT ALERTS
+    // ========================================
 
     const order: Record<Severity, number> = {
       priority: 0,
@@ -1291,7 +1273,8 @@ if (
     return result.sort((a, b) => {
 
       const difference =
-        order[a.severity] - order[b.severity];
+        order[a.severity] -
+        order[b.severity];
 
       if (difference !== 0) {
         return difference;
@@ -1300,6 +1283,7 @@ if (
       return a.patientName.localeCompare(
         b.patientName
       );
+
     });
 
   }, [
@@ -1310,7 +1294,7 @@ if (
   ]);
 
   // ==========================================
-  // SUMMARY STATISTICS
+  // SUMMARY
   // ==========================================
 
   const priorityCount = alerts.filter(
@@ -1325,10 +1309,6 @@ if (
     alerts.map((item) => item.patientId)
   ).size;
 
-  // ==========================================
-  // COUNT PATIENTS BY CATEGORY
-  // ==========================================
-
   function countPatients(type: AlertType) {
 
     return new Set(
@@ -1336,6 +1316,7 @@ if (
         .filter((item) => item.type === type)
         .map((item) => item.patientId)
     ).size;
+
   }
 
   // ==========================================
@@ -1373,7 +1354,7 @@ if (
   }, [alerts, search, filter]);
 
   // ==========================================
-  // LOADING SCREEN
+  // LOADING
   // ==========================================
 
   if (loading) {
@@ -1387,7 +1368,7 @@ if (
           <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-slate-700 border-t-cyan-400" />
 
           <p className="mt-4 text-sm text-slate-400">
-            Loading smart alerts...
+            Loading patient alerts...
           </p>
 
         </div>
@@ -1395,10 +1376,11 @@ if (
       </main>
 
     );
+
   }
 
   // ==========================================
-  // DASHBOARD UI
+  // WEBSITE DESIGN
   // ==========================================
 
   return (
@@ -1411,22 +1393,21 @@ if (
 
         {/* PAGE HEADER */}
 
-        <section className="flex flex-col justify-between gap-5 md:flex-row md:items-center">
+        <section className="flex flex-wrap items-center justify-between gap-5">
 
           <div>
 
-            <p className="text-sm font-semibold uppercase tracking-[0.2em] text-cyan-400">
+            <p className="text-xs font-semibold uppercase tracking-widest text-cyan-400">
               Patient Monitoring
             </p>
 
             <h1 className="mt-2 text-3xl font-bold md:text-4xl">
-              Smart Alerts
+              Patient Alerts
             </h1>
 
-            <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-400">
-              Monitor device conditions and changes
-              in recorded activity across your
-              assigned patients.
+            <p className="mt-2 text-sm text-slate-400">
+              Check changes in inhaler use and
+              device status.
             </p>
 
           </div>
@@ -1450,17 +1431,17 @@ if (
               />
 
               {realtimeConnected
-                ? "Realtime Connected"
-                : "Periodic Updates"}
+                ? "Live Updates"
+                : "Automatic Refresh"}
 
             </span>
 
             <button
               type="button"
               onClick={() =>
-                setRefreshKey((value) => value + 1)
+                setRefreshKey((v) => v + 1)
               }
-              className="rounded-xl border border-slate-700 px-4 py-2 text-sm font-medium text-slate-300 transition hover:border-cyan-400 hover:text-cyan-400"
+              className="rounded-xl border border-slate-700 px-4 py-2 text-sm text-slate-300 transition hover:border-cyan-400"
             >
               Refresh
             </button>
@@ -1469,13 +1450,11 @@ if (
 
         </section>
 
-        {/* ERROR */}
-
         {message ? (
 
           <div
             role="alert"
-            className="mt-8 rounded-2xl border border-red-500/30 bg-red-500/10 p-5 text-sm text-red-300"
+            className="mt-8 rounded-xl border border-red-500/30 bg-red-500/10 p-5 text-red-300"
           >
             {message}
           </div>
@@ -1489,14 +1468,14 @@ if (
             <section className="mt-8 grid grid-cols-2 gap-4 xl:grid-cols-4">
 
               <SummaryCard
-                title="Active Alerts"
+                title="Total Alerts"
                 value={alerts.length}
-                subtitle="All monitoring flags"
+                subtitle="All current alerts"
                 color="text-cyan-400"
               />
 
               <SummaryCard
-                title="Priority Review"
+                title="Check First"
                 value={priorityCount}
                 subtitle="Higher review priority"
                 color="text-red-400"
@@ -1510,32 +1489,29 @@ if (
               />
 
               <SummaryCard
-                title="Affected Patients"
+                title="Patients with Alerts"
                 value={affectedPatients}
-                subtitle={`Of ${patients.length} assigned patients`}
+                subtitle={`Out of ${patients.length} patients`}
                 color="text-violet-400"
               />
 
             </section>
 
-            {/* ALERT CATEGORIES */}
+            {/* ALERT TYPES */}
 
             <section className="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:p-6">
 
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-4">
 
                 <div>
 
-                  <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-400">
-                    SIMS-CLOUD ANALYTICS
-                  </p>
-
-                  <h2 className="mt-2 text-xl font-bold">
-                    Alert Overview
+                  <h2 className="text-xl font-bold">
+                    Alert Types
                   </h2>
 
                   <p className="mt-2 text-sm text-slate-400">
-                    Number of patients in each category.
+                    Select a category to see the
+                    patients with that alert.
                   </p>
 
                 </div>
@@ -1546,14 +1522,14 @@ if (
                     setFilter("all");
                     setSearch("");
                   }}
-                  className="rounded-xl border border-slate-700 px-4 py-2 text-xs font-medium text-slate-300 transition hover:border-cyan-400 hover:text-cyan-400"
+                  className="rounded-xl border border-slate-700 px-4 py-2 text-sm text-cyan-400 hover:border-cyan-400"
                 >
-                  Reset Filters
+                  Show All
                 </button>
 
               </div>
 
-              <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3">
+              <div className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">
 
                 {alertCategories.map((category) => (
 
@@ -1573,7 +1549,7 @@ if (
                     className={`rounded-xl border p-4 text-left transition ${
                       filter === category.type
                         ? "border-cyan-400 bg-cyan-500/10"
-                        : "border-slate-800 bg-slate-950/60 hover:border-slate-600"
+                        : "border-slate-800 bg-slate-950/60 hover:border-cyan-500/50"
                     }`}
                   >
 
@@ -1587,26 +1563,63 @@ if (
                       </span>
 
                       <span
-                        className={`text-2xl font-bold ${category.color}`}
+                        className={`text-3xl font-bold ${category.color}`}
                       >
                         {countPatients(category.type)}
                       </span>
 
                     </div>
 
-                    <p className="mt-4 text-xs font-medium text-slate-300">
+                    <p className="mt-4 text-sm font-medium text-white">
                       {category.title}
+                    </p>
+
+                    <p className="mt-1 text-xs text-slate-400">
+                      Patients
                     </p>
 
                   </button>
 
                 ))}
 
+                {/* ALL PATIENTS WITH ALERTS */}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilter("all");
+                    setSearch("");
+                  }}
+                  className="rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-4 text-left transition hover:border-cyan-400"
+                >
+
+                  <div className="flex items-center justify-between">
+
+                    <span className="text-2xl text-cyan-400">
+                      ≡
+                    </span>
+
+                    <span className="text-3xl font-bold text-cyan-400">
+                      {affectedPatients}
+                    </span>
+
+                  </div>
+
+                  <p className="mt-4 text-sm font-medium">
+                    All Alert Types
+                  </p>
+
+                  <p className="mt-1 text-xs text-slate-400">
+                    Patients
+                  </p>
+
+                </button>
+
               </div>
 
             </section>
 
-            {/* MONITORING CENTRE */}
+            {/* PATIENT ALERT LIST */}
 
             <section className="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:p-6">
 
@@ -1614,13 +1627,13 @@ if (
 
                 <div>
 
-                  <p className="text-sm text-slate-400">
-                    Monitoring Centre
-                  </p>
-
-                  <h2 className="mt-1 text-xl font-bold">
-                    Active Patient Alerts
+                  <h2 className="text-xl font-bold">
+                    Current Alerts
                   </h2>
+
+                  <p className="mt-2 text-sm text-slate-400">
+                    Patients and devices to review.
+                  </p>
 
                 </div>
 
@@ -1630,13 +1643,13 @@ if (
 
                   <input
                     type="search"
-                    aria-label="Search patients or devices"
+                    aria-label="Search patient or device"
                     placeholder="Search patient or device..."
                     value={search}
                     onChange={(event) =>
                       setSearch(event.target.value)
                     }
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-cyan-400 sm:w-64"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-3 text-sm text-white outline-none placeholder:text-slate-500 focus:border-cyan-400 sm:w-64"
                   />
 
                   <select
@@ -1675,9 +1688,9 @@ if (
 
               </div>
 
-              {/* RESULTS COUNT */}
+              {/* RESULTS */}
 
-              <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+              <div className="mt-5 flex flex-wrap justify-between gap-3">
 
                 <p className="text-xs text-slate-400">
                   Showing {filteredAlerts.length} of{" "}
@@ -1685,7 +1698,7 @@ if (
                 </p>
 
                 <p className="text-xs text-slate-400">
-                  Last update:{" "}
+                  Last updated{" "}
                   {lastUpdated
                     ? formatDateTime(
                         new Date(lastUpdated).toISOString()
@@ -1699,35 +1712,34 @@ if (
 
               {patients.length === 0 ? (
 
-                <div className="mt-6 rounded-2xl border border-slate-800 bg-slate-950/50 p-10 text-center">
+                <div className="mt-6 rounded-xl border border-slate-800 bg-slate-950/50 p-10 text-center">
 
-                  <h3 className="font-semibold">
-                    No Assigned Patients
+                  <h3 className="font-semibold text-white">
+                    No Patients Assigned
                   </h3>
 
-                  <p className="mt-3 text-sm text-slate-400">
-                    Alerts will appear when patient
-                    assignments and monitoring data
-                    are available.
+                  <p className="mt-2 text-sm text-slate-400">
+                    Alerts will appear when patients
+                    are assigned to your account.
                   </p>
 
                 </div>
 
               ) : alerts.length === 0 ? (
 
-                <div className="mt-6 rounded-2xl border border-cyan-500/20 bg-cyan-500/5 p-10 text-center">
+                <div className="mt-6 rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-10 text-center">
 
                   <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-cyan-500/10 text-2xl text-cyan-400">
                     ✓
                   </div>
 
                   <h3 className="mt-4 text-lg font-semibold">
-                    No Active Alerts
+                    No Current Alerts
                   </h3>
 
                   <p className="mt-2 text-sm text-slate-400">
-                    No available records currently
-                    match the monitoring rules.
+                    No available records have
+                    triggered an alert.
                   </p>
 
                 </div>
@@ -1736,12 +1748,12 @@ if (
 
                 <div className="mt-6 rounded-xl border border-slate-800 p-10 text-center">
 
-                  <p className="font-medium">
+                  <p className="font-semibold">
                     No Matching Alerts
                   </p>
 
                   <p className="mt-2 text-sm text-slate-400">
-                    Try another search or filter.
+                    Try another search or category.
                   </p>
 
                 </div>
@@ -1770,86 +1782,77 @@ if (
 
             </section>
 
-            {/* MONITORING CRITERIA */}
+            {/* HOW ALERTS WORK */}
 
-            <section className="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-6">
+            <details className="mt-8 rounded-2xl border border-slate-800 bg-slate-900">
 
-              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-cyan-400">
-                Alert Rules
-              </p>
+              <summary className="cursor-pointer p-6 text-lg font-semibold text-cyan-400">
+                How Alerts Work
+              </summary>
 
-              <h2 className="mt-2 text-xl font-bold">
-                Monitoring Criteria
-              </h2>
+              <div className="px-6 pb-6">
 
-              <p className="mt-2 text-sm text-slate-400">
-                Current prototype detection rules.
-              </p>
+                <p className="mb-5 text-sm text-slate-400">
+                  These are the current rules used
+                  by the SIMS-Cloud prototype.
+                </p>
 
-              <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-<RuleCard
-  title="Anomaly Detection"
-  description="Combines personalised statistical analysis (Median and MAD) with machine learning (Isolation Forest) to detect unusual increases and changes in recorded activity patterns. An alert is generated when either or both methods detect an anomaly."
-/>
+                <div className="grid gap-4 sm:grid-cols-2">
 
-<RuleCard
-  title="Night Pattern Change"
-  description="Night-time activity occurs on at least two more days than the usual weekly median calculated from the previous three weeks."
-/>
-                <RuleCard
-                  title="High Usage"
-                  description="Four or more activations recorded on the same device today."
-                />
+                  <RuleCard
+                    title="Unusual Usage"
+                    description="The system compares recorded presses with the patient's usual activity. It checks for an unusual increase or a change in how close together the presses are."
+                  />
 
-                <RuleCard
-                  title="Low Battery"
-                  description="Last recorded battery percentage below 20%."
-                />
+                  <RuleCard
+                    title="Frequent Use Today"
+                    description="Four or more inhaler presses are recorded on the same device today."
+                  />
 
-                <RuleCard
-                  title="Low Remaining Doses"
-                  description="20 or fewer estimated doses remaining."
-                />
+                  <RuleCard
+                    title="More Presses Than Usual"
+                    description="Today's count is at least double the previous 7-day average and higher than every day in that period. At least 3 previous days must have recorded presses."
+                  />
 
-                <RuleCard
-                  title="Weekly Increase"
-                  description="At least 50% more activations than the previous seven days, with a non-zero baseline."
-                />
+                  <RuleCard
+                    title="More Presses This Week"
+                    description="The last 7 days have at least 50% more presses than the previous 7 days, which must have at least one recorded press."
+                  />
 
-                <RuleCard
-                  title="Unusual Daily Activity"
-                  description="Today's count is at least twice the previous seven-day average and exceeds every daily count in that period, with activity on at least three prior days."
-                />
+                  <RuleCard
+                    title="Low Doses"
+                    description="The estimated number of doses left is 20 or fewer."
+                  />
 
-                <RuleCard
-                  title="Night-time Activity"
-                  description="At least one activation recorded between 10 PM and 6 AM during the last seven days."
-                />
+                  <RuleCard
+                    title="Low Battery"
+                    description="The last recorded battery level is below 20%."
+                  />
 
-                <RuleCard
-                  title="Device Offline"
-                  description="No valid heartbeat within eight seconds. Power-saving mode can also produce this status."
-                />
+                  <RuleCard
+                    title="Device Offline"
+                    description="The device has not sent a valid update within 8 seconds. It may also be in power-saving mode."
+                  />
+
+                </div>
 
               </div>
 
-            </section>
+            </details>
 
             {/* DISCLAIMER */}
 
-            <section className="mt-6 rounded-2xl border border-amber-500/20 bg-amber-500/5 px-5 py-4">
+            <section className="mt-6 rounded-xl border border-slate-800 bg-slate-900/50 p-5">
 
-              <p className="text-sm leading-6 text-amber-200">
-
-                SIMS-Cloud uses experimental monitoring
-                rules to identify changes in recorded
-                device activity. Priority labels indicate
-                review order only. Recorded activations
-                do not confirm actual inhalation.
-                Missing data may affect the results.
-                These alerts do not provide a medical
-                diagnosis or emergency assessment.
-
+              <p className="text-xs leading-6 text-slate-400">
+                SIMS-Cloud uses experimental rules to
+                highlight changes in recorded activity.
+                Alert priority only determines review
+                order. Recorded presses do not confirm
+                inhalation. Missing data may affect
+                results. These alerts do not provide
+                medical diagnoses, prescribed dose
+                limits or emergency assessments.
               </p>
 
             </section>
@@ -1861,6 +1864,7 @@ if (
       </div>
 
     </main>
+
   );
 }
 
@@ -1888,7 +1892,9 @@ function SummaryCard({
         {title}
       </p>
 
-      <p className={`mt-3 text-3xl font-bold ${color}`}>
+      <p
+        className={`mt-3 text-3xl font-bold ${color}`}
+      >
         {value}
       </p>
 
@@ -1899,6 +1905,7 @@ function SummaryCard({
     </div>
 
   );
+
 }
 
 // ==========================================
@@ -1918,34 +1925,31 @@ function AlertCard({
   );
 
   const cardStyle =
-    alert.type === "night_usage"
-      ? "border-violet-500/25 bg-violet-500/5"
-      : alert.type === "offline"
-      ? "border-slate-700 bg-slate-950/60"
-      : alert.type === "low_battery" ||
-        alert.type === "high_usage"
-      ? "border-red-500/25 bg-red-500/5"
-      : "border-amber-500/25 bg-amber-500/5";
+    alert.severity === "priority"
+      ? "border-red-500/30 bg-red-500/5"
+      : alert.severity === "warning"
+      ? "border-amber-500/25 bg-amber-500/5"
+      : "border-slate-700 bg-slate-950/60";
 
   const badgeStyle =
     alert.severity === "priority"
       ? "bg-red-500/10 text-red-400"
       : alert.severity === "warning"
       ? "bg-amber-500/10 text-amber-400"
-      : alert.type === "night_usage"
-      ? "bg-violet-500/10 text-violet-400"
       : "bg-slate-800 text-slate-300";
 
   const badgeText =
     alert.severity === "priority"
-      ? "Priority Review"
+      ? "Check First"
       : alert.severity === "warning"
       ? "Warning"
       : "Information";
 
   return (
 
-    <div className={`rounded-2xl border p-5 ${cardStyle}`}>
+    <div
+      className={`rounded-2xl border p-5 ${cardStyle}`}
+    >
 
       <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
 
@@ -1969,7 +1973,7 @@ function AlertCard({
               </h3>
 
               <span
-                className={`rounded-full px-3 py-1 text-[10px] font-semibold uppercase tracking-wide ${badgeStyle}`}
+                className={`rounded-full px-3 py-1 text-xs font-semibold ${badgeStyle}`}
               >
                 {badgeText}
               </span>
@@ -1979,13 +1983,13 @@ function AlertCard({
             <button
               type="button"
               onClick={onView}
-              className="mt-3 text-left text-sm font-semibold text-cyan-400 transition hover:text-cyan-300 hover:underline"
+              className="mt-3 text-left text-sm font-semibold text-cyan-400 hover:underline"
             >
               {alert.patientName}
             </button>
 
             <p className="mt-1 text-xs text-slate-400">
-              Device: {alert.deviceCode}
+              Device ID · {alert.deviceCode}
             </p>
 
             <p className="mt-3 text-sm leading-6 text-slate-300">
@@ -2009,10 +2013,11 @@ function AlertCard({
     </div>
 
   );
+
 }
 
 // ==========================================
-// MONITORING RULE CARD
+// RULE CARD
 // ==========================================
 
 function RuleCard({
@@ -2027,7 +2032,7 @@ function RuleCard({
 
     <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-5">
 
-      <h3 className="text-sm font-semibold text-white">
+      <h3 className="font-semibold text-white">
         {title}
       </h3>
 
@@ -2038,6 +2043,7 @@ function RuleCard({
     </div>
 
   );
+
 }
 
 // ==========================================
@@ -2066,4 +2072,5 @@ function formatDateTime(
       timeZone: "Asia/Kuala_Lumpur",
     }
   );
+
 }
